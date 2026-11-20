@@ -1,8 +1,19 @@
 import { attach, icon } from "./icons.js";
 import { filmArt } from "./film.js";
 import { renderClip } from "./local-media.js";
+import { musicLibrary, bindMusicLibrary } from "./soundtracks.js";
+import { ViraloVFX } from "./vfx.js";
 
 const $ = (s) => document.querySelector(s);
+let vfxInstance = null;
+function getVFX() {
+  const container = $("#job");
+  if (!container) return null;
+  if (!vfxInstance || vfxInstance.container !== container) {
+    vfxInstance = new ViraloVFX(container);
+  }
+  return vfxInstance;
+}
 const hosted = !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
 let engineOrigin = hosted ? "" : location.origin;
 let connecting, legacyOrigin, recoveryOrigin, editorOrigin, groqOrigin, connectedAt = 0;
@@ -48,6 +59,7 @@ const safeUrl = (s) => {
 };
 const clock = (s) => {
   const n = Math.max(0, Math.floor(Number(s) || 0));
+  if (n >= 3600) return [Math.floor(n/3600), String(Math.floor(n/60)%60).padStart(2,"0"), String(n%60).padStart(2,"0")].join(":");
   return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
 };
 function read(key, fallback) {
@@ -65,14 +77,161 @@ const defaults = {
   quality: "720",
   style: "auto",
   framing: "auto",
+  editPace: "auto",
   duration: "auto",
   maxClips: 4,
   language: "auto",
   captions: true,
   music: true,
+  headlines: true,
+  reactions: true,
+  soundtrack: "auto",
   keywords: "",
   importMode: "fast",
 };
+const PRESETS_DATA = [
+  {
+    id: "auto",
+    name: "Director’s Choice",
+    tag: "Intelligent Auto",
+    tagClass: "tag-auto",
+    desc: "AI intelligently balances speech pace, dynamic hook zoom, and subtitle highlights for maximum viral retention.",
+    swatch: "linear-gradient(135deg, #a855f7, #6366f1)",
+    badge: "AI Powered"
+  },
+  {
+    id: "hyper_viral",
+    name: "Hyper Viral",
+    tag: "High Retention",
+    tagClass: "tag-viral",
+    desc: "High-energy punch with 18% snap zooms, uppercase yellow/cyan words, tight 0.28s pause removal, and bouncy kinetic captions.",
+    swatch: "linear-gradient(135deg, #facc15, #06b6d4)",
+    badge: "Trending"
+  },
+  {
+    id: "gaming_montage",
+    name: "Gaming Montage",
+    tag: "Action Clutch",
+    tagClass: "tag-gaming",
+    desc: "Action clutch zooms, electric green accents, high-contrast saturation, and rapid 0.35s jump cuts for gameplay highlights.",
+    swatch: "linear-gradient(135deg, #22c55e, #10b981)",
+    badge: "Esports"
+  },
+  {
+    id: "podcast_pro",
+    name: "Podcast Pro",
+    tag: "Studio Pill",
+    tagClass: "tag-podcast",
+    desc: "Translucent studio pill subtitles, smooth cinematic push-in framing, natural conversational pacing with 0.65s breath room.",
+    swatch: "linear-gradient(135deg, #38bdf8, #818cf8)",
+    badge: "Interview"
+  },
+  {
+    id: "cinematic_trailer",
+    name: "Cinematic Trailer",
+    tag: "Dramatic Film",
+    tagClass: "tag-cinematic",
+    desc: "Slow continuous push-in zoom, warm gold accents, wide atmospheric pacing, and letterbox-inspired subtitle typography.",
+    swatch: "linear-gradient(135deg, #f59e0b, #b45309)",
+    badge: "4K Film"
+  },
+  {
+    id: "documentary_story",
+    name: "Documentary Story",
+    tag: "Clean Lower-Third",
+    tagClass: "tag-doc",
+    desc: "Lower-third layout, clean white sans subtitles with soft drop-shadow, documentary pacing preserving dramatic pauses.",
+    swatch: "linear-gradient(135deg, #94a3b8, #475569)",
+    badge: "Editorial"
+  },
+  {
+    id: "tech_futuristic",
+    name: "Tech Futuristic",
+    tag: "Cyber HUD",
+    tagClass: "tag-tech",
+    desc: "Cyan glow captions with bracket framing [ TECH ], cool blue grade, cyber step zooms, and precise snappy cadence.",
+    swatch: "linear-gradient(135deg, #00f0ff, #7000ff)",
+    badge: "Cyberpunk"
+  },
+  {
+    id: "meme_pop",
+    name: "Meme Pop",
+    tag: "Comedic Spring",
+    tagClass: "tag-meme",
+    desc: "Playful spring bounce animations, hot pink/yellow pop accents, meme sound reaction hooks, and rapid 0.3s comedic cuts.",
+    swatch: "linear-gradient(135deg, #ec4899, #f43f5e)",
+    badge: "Viral Humor"
+  },
+  {
+    id: "minimal_luxury",
+    name: "Minimal Luxury",
+    tag: "Editorial Gold",
+    tagClass: "tag-luxury",
+    desc: "Subtle champagne gold accents, serene slow pacing, refined typography with generous line height and warm contrast.",
+    swatch: "linear-gradient(135deg, #fef08a, #ca8a04)",
+    badge: "Aesthetic"
+  },
+  {
+    id: "travel_sync",
+    name: "Travel Beat Sync",
+    tag: "Sunset Glow",
+    tagClass: "tag-travel",
+    desc: "Vibrant warm saturation, sunset coral captions with gentle fade-up animations, rhythmic cuts synchronized to scene momentum.",
+    swatch: "linear-gradient(135deg, #f97316, #ec4899)",
+    badge: "Vibrant"
+  },
+  {
+    id: "punch",
+    name: "Punch",
+    tag: "Bright Accents",
+    tagClass: "tag-punch",
+    desc: "Bright yellow/cyan highlighted words that pop on key vocal emphasis, ideal for educational & speaking reels.",
+    swatch: "linear-gradient(135deg, #eab308, #ca8a04)",
+    badge: "Classic"
+  },
+  {
+    id: "cinema",
+    name: "Cinema",
+    tag: "Soft Accents",
+    tagClass: "tag-cinema",
+    desc: "Gentle soft-white with warm gold word accents, maintaining a refined movie aesthetic without visual distraction.",
+    swatch: "linear-gradient(135deg, #d8b4fe, #818cf8)",
+    badge: "Classic"
+  },
+  {
+    id: "clean",
+    name: "Clean",
+    tag: "Standard Subs",
+    tagClass: "tag-clean",
+    desc: "Standard clean white subtitles with dark outlines for maximum readability across all platforms and video resolutions.",
+    swatch: "linear-gradient(135deg, #ffffff, #94a3b8)",
+    badge: "Classic"
+  }
+];
+
+function presetsGalleryUI(selectedStyle = "auto") {
+  return '<div class="preset-gallery">' +
+    PRESETS_DATA.map(p => {
+      const isSelected = p.id === selectedStyle;
+      return '<div class="preset-card ' + (isSelected ? 'is-selected' : '') + '" data-preset-id="' + p.id + '" role="button" tabindex="0">' +
+        '<div class="preset-card-header">' +
+          '<span class="preset-tag ' + p.tagClass + '">' + esc(p.tag) + '</span>' +
+          '<span class="preset-badge">' + esc(p.badge) + '</span>' +
+        '</div>' +
+        '<div class="preset-card-body">' +
+          '<h4 class="preset-name">' + esc(p.name) + '</h4>' +
+          '<p class="preset-desc">' + esc(p.desc) + '</p>' +
+        '</div>' +
+        '<div class="preset-card-footer">' +
+          '<div class="preset-swatch" style="background: ' + p.swatch + '"></div>' +
+          '<button type="button" class="preset-select-btn ' + (isSelected ? 'is-active' : '') + '">' +
+            (isSelected ? 'Active Style' : 'Use Style') +
+          '</button>' +
+        '</div>' +
+      '</div>';
+    }).join("") +
+    '</div>';
+}
 let prefs = { ...defaults, ...read("viralo.prefs", {}) },
   projects = [],
   pending = false,
@@ -129,7 +288,7 @@ const samples = [
   duration: 6,
 }));
 function isExpired(p) {
-  return hosted && p?.expiresAt && Date.parse(p.expiresAt) <= Date.now();
+  return p?.expiresAt && Date.parse(p.expiresAt) <= Date.now();
 }
 const all = () => [...projects.filter(p => !isExpired(p)), ...samples];
 const byId = (id) => all().find((p) => p.id === id);
@@ -197,7 +356,7 @@ function deadlineLabel(end) {
 }
 function deadlineMarkup(p) {
   const end = Date.parse(p?.expiresAt);
-  return hosted && Number.isFinite(end) ? '<small class="download-deadline" data-deadline="'+end+'">'+esc(deadlineLabel(end))+'</small>' : "";
+  return Number.isFinite(end) ? '<small class="download-deadline" data-deadline="'+end+'">'+esc(deadlineLabel(end))+'</small>' : "";
 }
 function card(p) {
   const cover = p.thumbnail || p.thumbnailUrl;
@@ -286,9 +445,9 @@ function render() {
         : "Manage your processing preferences.") +
       '</p><div class="panel pad">' +
       (page === "settings"
-        ? '<p class="mb"><b>Processing engine</b> Â· ' +
+        ? '<p class="mb"><b>Processing engine</b> · ' +
           (hosted ? (cap.configured ? "Cloud engine connected" : "Starts on first use") : (cap.configured ? "Local FFmpeg" : "Engine offline")) +
-          '</p><p class="helptext">Speech recognition model Â· ' +
+          '</p><p class="helptext">Speech recognition model · ' +
           (cap.modelReady
             ? (hosted ? "Ready in your cloud workspace" : "Installed on this computer")
             : (hosted ? "Checked when the engine starts" : "Model files unavailable")) +
@@ -320,25 +479,49 @@ function settingsUI() {
       .join("") +
     "</select></label>";
   return (
-    '<form class="presetform stack"><div class="formgrid">' +
+    '<form class="presetform stack">' +
+    '<div class="preset-gallery-wrapper mb"><label class="field"><strong>Visual AI Style Gallery · Click to Choose</strong></label>' +
+    presetsGalleryUI(prefs.style) +
+    '</div>' +
+    '<div class="formgrid">' +
     select("quality", "Maximum video quality", [
       ["480","480p"],["720","720p · Fast"],["1080","1080p · Full HD"],["1440","1440p"],["2160","4K · 2160p"]
     ]) +
     select("style", "Reel editing style", [
-      ["auto","Director’s choice"],["punch","Punch · bright word accents"],["cinema","Cinema · soft word accents"],["clean","Clean · standard subtitles"]
+      ["auto","Director’s choice · AI auto style"],
+      ["hyper_viral","Hyper Viral · dynamic snap zooms & neon"],
+      ["gaming_montage","Gaming Montage · clutch zooms & contrast"],
+      ["podcast_pro","Podcast Pro · studio pill & smooth push"],
+      ["cinematic_trailer","Cinematic Trailer · dramatic push & gold"],
+      ["documentary_story","Documentary Story · clean lower-third"],
+      ["tech_futuristic","Tech Futuristic · cyber HUD neon & brackets"],
+      ["meme_pop","Meme Pop · comedic spring bounce & cuts"],
+      ["minimal_luxury","Minimal Luxury · editorial gold & calm"],
+      ["travel_sync","Travel Beat Sync · vibrant sunset & rhythm"],
+      ["punch","Punch · bright word accents"],
+      ["cinema","Cinema · soft word accents"],
+      ["clean","Clean · standard subtitles"]
     ]) +
     select("framing", "Framing", [
-      ["auto","Follow the main activity"],["fit","Keep the whole frame"],["fill","Fill with a center crop"]
+      ["auto","Auto · follow subject or split facecam"],["gameplay","Gameplay · facecam above full game"],["fit","Keep the whole frame"],["fill","Fill with a center crop"]
+    ]) +
+    select("editPace", "Reel pacing", [
+      ["auto","Directed edit · tighten gaps and emphasize moments"],["original","Keep original timing"]
+    ]) +
+    select("soundtrack", "Soundtrack", [
+      ["auto","Original score · match clip mood"],["popular","Licensed instrumentals · online catalogue"],
+      ["pulse","Original · Upbeat"],["lofi","Original · Lo-fi"],["cinematic","Original · Cinematic"],
+      ["chart","Apple Music India · match my library"]
     ]) +
     select("aspectRatio", "Aspect ratio", [
-      ["9:16", "Vertical Â· 9:16"],
-      ["1:1", "Square Â· 1:1"],
-      ["16:9", "Landscape Â· 16:9"],
-      ["4:5", "Portrait Â· 4:5"],
+      ["9:16", "Vertical · 9:16"],
+      ["1:1", "Square · 1:1"],
+      ["16:9", "Landscape · 16:9"],
+      ["4:5", "Portrait · 4:5"],
     ]) +
-    select("importMode", "Link analysis", [
-      ["fast", "Fast Â· use replay highlights when available"],
-      ["full", "Full video Â· analyze every minute"],
+    select("importMode", "Highlight search", [
+      ["fast", "Fast · scan for highlights"],
+      ["full", "Full video · analyze every minute"],
     ]) +
     select("duration", "Clip length", [
       ["auto", "Automatic"],
@@ -362,11 +545,51 @@ function settingsUI() {
     (prefs.captions ? "checked" : "") +
     '> Burn in speech captions</label><label class="check"><input type="checkbox" name="music" ' +
     (prefs.music ? "checked" : "") +
-    '> Add background music</label></div><button class="primary">Save preferences</button></form>'
+    '> Add background music</label><label class="check"><input type="checkbox" name="headlines" ' +
+    (prefs.headlines ? "checked" : "") +
+    '> Show an opening hook</label><label class="check"><input type="checkbox" name="reactions" ' +
+    (prefs.reactions ? "checked" : "") +
+    '> Add reaction stickers to spoken interjections in Punch edits</label></div>' +
+    (hosted ? "" : musicLibrary) + '<button class="primary">Save preferences</button></form>'
   );
 }
 function bindSettings(root) {
   const f = root.querySelector(".presetform");
+  if (!f) return;
+  if (!hosted) bindMusicLibrary(f, prefs.soundtrack);
+
+  const styleSelect = f.querySelector('select[name="style"]');
+  const cards = root.querySelectorAll(".preset-card");
+  cards.forEach(c => {
+    c.onclick = () => {
+      const id = c.dataset.presetId;
+      if (styleSelect) styleSelect.value = id;
+      cards.forEach(other => {
+        const sel = other.dataset.presetId === id;
+        other.classList.toggle("is-selected", sel);
+        const btn = other.querySelector(".preset-select-btn");
+        if (btn) {
+          btn.classList.toggle("is-active", sel);
+          btn.textContent = sel ? "Active Style" : "Use Style";
+        }
+      });
+    };
+  });
+  if (styleSelect) {
+    styleSelect.onchange = () => {
+      const id = styleSelect.value;
+      cards.forEach(c => {
+        const sel = c.dataset.presetId === id;
+        c.classList.toggle("is-selected", sel);
+        const btn = c.querySelector(".preset-select-btn");
+        if (btn) {
+          btn.classList.toggle("is-active", sel);
+          btn.textContent = sel ? "Active Style" : "Use Style";
+        }
+      });
+    };
+  }
+
   f.onsubmit = (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(f));
@@ -376,6 +599,8 @@ function bindSettings(root) {
       maxClips: Number(d.maxClips),
       music: f.elements.music.checked,
       captions: f.elements.captions.checked,
+      headlines: f.elements.headlines.checked,
+      reactions: f.elements.reactions.checked,
     };
     save("viralo.prefs", prefs);
     if ($("#modal").open) closeDialog();
@@ -391,10 +616,10 @@ function clipRow(p, c) {
     esc(d.title || "Highlight") +
     "</strong><small>" +
     esc(p.title) +
-    " Â· " +
+    " · " +
     clock(d.duration) +
     (Number.isFinite(c.score)
-      ? " Â· Highlight score " + Math.round(c.score) + "/100"
+      ? " · Highlight score " + Math.round(c.score) + "/100"
       : "") +
     '</small></div><button class="quiet" data-p="' +
     esc(p.id) +
@@ -429,10 +654,14 @@ function openProject(p) {
     p.title || "Project",
     '<p class="helptext">' +
       (p.sample
-        ? "Sample project Â· Original animated studio scene"
+        ? "Sample project · Original animated studio scene"
         : esc(p.stage || p.status)) +
       "</p>" +
       deadlineMarkup(p) + bundle + controls(p) +
+      (p.analysisCoverage ? '<p class="helptext">' +
+        (p.analysisCoverage.mode === "timeline" ? "Timeline scanned" : "Replay sections reviewed") +
+        " · " + clock(p.analysisCoverage.seconds) + " · " + esc(p.analysisCoverage.candidates) +
+        " candidates · " + esc(p.analysisCoverage.ranking) + "</p>" : "") +
       (p.warnings || [])
         .map((note) => '<p class="helptext">' + esc(note) + "</p>")
         .join("") +
@@ -463,15 +692,30 @@ function openClip(p, c) {
   const d = clipData(p, c);
   currentClip = { p, c };
   const src = safeUrl(c.url || p.sourceUrl);
+  const cutTimes = [];
+  let retained = 0;
+  for (const [a,b] of c.editSegments || []) {
+    if (retained > 0) cutTimes.push(retained);
+    retained += b-a;
+  }
+  const layouts = {facecam:"Facecam above full game", follow:"Subject tracking", fit:"Full picture", fill:"Center crop", original:"Source framing"};
+  const editPoints = [
+    ...cutTimes.map((time,i) => ({ time, label:"Cut "+(i+1) })),
+    ...(c.accentTimes || []).map(time => ({ time, label:"Framing accent" })),
+  ].sort((a,b) => a.time-b.time);
+  const shortcuts = editPoints.map(({time,label}) => '<button type="button" class="quiet" data-preview-edit="'+Number(time)+'">'+label+' · '+clock(time)+'</button>').join("");
   dialog(
     d.title || "Clip editor",
     '<div class="stack"><video class="detailvideo" controls playsinline preload="metadata" src="' +
       esc(src) +
       '"></video>' + deadlineMarkup(p) +
       (c.width && c.height ? '<p class="helptext">'+esc(c.width)+' × '+esc(c.height)+' · '+esc(c.editStyle)+' captions'+
-        (c.musicMood ? ' · '+esc(c.musicMood)+' music' : '')+
+        (layouts[c.appliedFraming] ? ' · '+layouts[c.appliedFraming] : '')+
+        (c.musicTrack ? ' · '+esc(c.musicTrack) : c.musicMood ? ' · '+esc(c.musicMood)+' music' : '')+
+        (c.reactionText ? ' · Reaction “'+esc(c.reactionText)+'”' : '')+
         (c.editProvider || c.copySource ? ' · '+esc(c.editProvider ? c.editProvider+' AI' : c.copySource)+' post copy' : '')+'</p>' : '') +
       (c.trend ? '<small>Related Google Trends search in India · '+esc(c.trend)+'</small>' : '') +
+      (shortcuts ? '<details><summary>Preview edit points</summary><div class="row toolbar">'+shortcuts+'</div></details>' : '') +
       (c.reason ? '<p class="helptext">' + esc(c.reason) + "</p>" : "") +
       '<label class="field">Title<input class="box" id="clipname" value="' +
       esc(d.title) +
@@ -490,6 +734,7 @@ function openClip(p, c) {
       '"></label><label class="field">Aspect ratio<select id="aspect"><option>9:16</option><option>16:9</option><option>1:1</option><option>4:5</option></select></label><label class="check"><input type="checkbox" id="mix"> Add music</label></div><button id="rerender" class="quiet">Export new edit</button> <span class="small" id="pct"></span></details></div>',
     true, p.id,
   );
+  if (p.options?.aspectRatio) $("#aspect").value = p.options.aspectRatio;
   const persist = () => {
     const v = {
       title: $("#clipname").value,
@@ -499,7 +744,7 @@ function openClip(p, c) {
         .map((s) => s.trim())
         .filter(Boolean),
     };
-    if (hosted && p.expiresAt) v.expiresAt = p.expiresAt;
+    if (p.expiresAt) v.expiresAt = p.expiresAt;
     edits[p.id + "|" + c.id] = v;
     save("viralo.edits", edits);
     return v;
@@ -538,6 +783,12 @@ function openClip(p, c) {
     } catch (error) { toast(error.message); }
   };
   const v = $(".detailvideo");
+  document.querySelectorAll("[data-preview-edit]").forEach(button => {
+    button.onclick = () => {
+      v.currentTime = Math.max(0, Number(button.dataset.previewEdit)-.55);
+      v.play().catch(() => {});
+    };
+  });
   v.onloadedmetadata = () => {
     if (Number.isFinite(v.duration))
       $("#trimend").value = Number(v.duration.toFixed(2));
@@ -552,6 +803,19 @@ function openClip(p, c) {
     v.pause();
     activeRender = new AbortController();
     try {
+      if (!hosted && !p.sample) {
+        const label = $("#aspect").value;
+        $("#pct").textContent = "Exporting MP4…";
+        const response = await fetch("/api/projects/"+p.id+"/"+c.id+"/export", {
+          method:"POST", headers:{"Content-Type":"application/json"}, signal:activeRender.signal,
+          body:JSON.stringify({start,end,aspectRatio:label,music:$("#mix").checked})
+        });
+        if (!response.ok) throw Error((await response.json()).error || "Could not export the edit.");
+        const result = await response.blob();
+        if (!isExpired(p)) dlBlob(result, (persist().title || "clip") + ".mp4");
+        if ($("#pct")) $("#pct").textContent = "Ready";
+        return;
+      }
       const blob = await renderClip(
         src,
         { start, end, duration: end - start },
@@ -631,7 +895,6 @@ function forgetProjects(ids) {
   }
 }
 function refreshDeadlines() {
-  if (!hosted) return;
   clearTimeout(deadlineTimer);
   const expired = new Set(projects.filter(isExpired).map(p => p.id));
   for (const [key, edit] of Object.entries(edits)) {
@@ -720,14 +983,26 @@ document.addEventListener("click", async event => {
 });
 function setJob(msg, progress, actions="") {
   notice = msg;
-  $("#job").innerHTML = msg
-    ? '<div class="progress">' +
-      esc(msg) +
-      (progress != null
-        ? '<progress max="100" value="' + Number(progress) + '"></progress>'
-        : "") +
-      actions + "</div>"
-    : "";
+  const container = $("#job");
+  if (!container) return;
+  if (!msg) {
+    if (vfxInstance) {
+      vfxInstance.destroy();
+      vfxInstance = null;
+    }
+    container.innerHTML = "";
+    return;
+  }
+  const vfx = getVFX();
+  if (vfx) {
+    vfx.update({
+      id: "live-job",
+      title: msg,
+      stage: msg,
+      progress: progress,
+      actions: actions
+    });
+  }
 }
 function activeJobCard(p) {
   const transfer = p.stage === "Importing video" ? p.transfer : null;
@@ -749,8 +1024,8 @@ function activeJobCard(p) {
   const review = p.clips?.length
     ? '<button class="quiet" data-project="'+esc(p.id)+'">Review ready clips ('+Number(p.clips.length)+')</button>' : "";
   const bar = '<progress max="100"' + (percent === null ? "" : ' value="'+Number(percent)+'"') + '></progress>';
-  return '<div class="progress" data-active-job="'+esc(p.id)+'"><strong>'+esc(p.title||"Video")+'</strong> Â· '+esc(transfer?.label || p.stage)+
-    (details.length ? '<p class="small">'+esc(details.join(" Â· "))+'</p>' : "")+bar+controls(p)+review+deadlineMarkup(p)+'</div>';
+  return '<div class="progress" data-active-job="'+esc(p.id)+'"><strong>'+esc(p.title||"Video")+'</strong> · '+esc(transfer?.label || p.stage)+
+    (details.length ? '<p class="small">'+esc(details.join(" · "))+'</p>' : "")+bar+controls(p)+review+deadlineMarkup(p)+'</div>';
 }
 async function sync() {
   const sequence = ++syncSequence;
@@ -776,17 +1051,31 @@ async function sync() {
     const finished = focused && !active.includes(focused);
     if (finished) {
       const p = focused;
-      setJob(
-        needsSource(p) ? p.title + " · " + sourceHelp(p) : p.status === "failed"
-          ? p.error || "Processing failed."
-          : p.status === "cancelled" ? "Transfer cancelled." : "Project ready · " + (p.clips?.length || 0) + " clips",
-        null, (needsSource(p) ? sourceActions(p) : "") + deadlineMarkup(p),
-      );
+      const vfx = getVFX();
+      if (vfx) {
+        if (needsSource(p)) {
+          vfx.update({ ...p, stage: sourceHelp(p), error: sourceHelp(p), actions: sourceActions(p) + deadlineMarkup(p) });
+        } else {
+          vfx.update({ ...p, actions: deadlineMarkup(p) });
+        }
+      }
     }
     if (active.length) {
-      const cards = active.map(activeJobCard).join("");
-      if (finished) $("#job").insertAdjacentHTML("beforeend", cards);
-      else $("#job").innerHTML = cards;
+      const primary = active[0];
+      const vfx = getVFX();
+      if (vfx) {
+        vfx.update(primary);
+      }
+      let secContainer = $("#job-secondary-list");
+      if (active.length > 1) {
+        if (!secContainer) {
+          $("#job").insertAdjacentHTML("beforeend", '<div id="job-secondary-list" class="stack" style="margin-top:12px;"></div>');
+          secContainer = $("#job-secondary-list");
+        }
+        secContainer.innerHTML = active.slice(1).map(activeJobCard).join("");
+      } else if (secContainer) {
+        secContainer.remove();
+      }
       if (!interval) interval = setInterval(sync, 2500);
     } else {
       if (interval && !finished && !pending) setJob("");
@@ -809,60 +1098,21 @@ async function sync() {
     render();
   }
 }
-async function fetchDirectFile(url) {
-  const box=document.createElement("div");
-  box.className="progress";
-  box.innerHTML='<strong>Downloading linked file</strong><p class="small"></p><div class="row"><button class="quiet">Pause</button><button class="quiet">Cancel</button></div>';
-  $("#job").before(box);
-  const [toggle,cancel]=box.querySelectorAll("button");
-  const chunks=[];
-  let received=0, paused=false, cancelled=false, wake, controller, validator="",type="video/mp4";
-  toggle.onclick=()=>{
-    paused=!paused;
-    toggle.textContent=paused?"Resume":"Pause";
-    if(paused) controller?.abort();
-    else wake?.();
-  };
-  cancel.onclick=()=>{cancelled=true;controller?.abort();wake?.();};
-  try {
-    for (;;) {
-      if(paused && !cancelled) await new Promise(resolve=>{wake=resolve;});
-      if(cancelled) throw Error("Transfer cancelled.");
-      controller=new AbortController();
-      try {
-        const headers=received && validator?{Range:"bytes="+received+"-","If-Range":validator}:{};
-        const response=await fetch(url,{headers,signal:controller.signal,credentials:"omit",referrerPolicy:"no-referrer"});
-        if(!response.ok) throw Error("Video host returned HTTP "+response.status);
-        if(response.status!==206){received=0;chunks.length=0;}
-        else if(!response.headers.get("Content-Range")?.startsWith("bytes "+received+"-"))
-          throw Error("This host cannot resume the video reliably. Upload the original file.");
-        validator=response.headers.get("ETag")||response.headers.get("Last-Modified")||"";
-        type=response.headers.get("Content-Type")||type;
-        const reader=response.body.getReader();
-        for (;;) {
-          const {done,value}=await reader.read();
-          if(done) break;
-          chunks.push(value); received+=value.length;
-          box.querySelector("p").textContent=(received/1048576).toFixed(1)+" MB downloaded";
-        }
-        return new File(chunks,new URL(url).pathname.split("/").pop()||"video.mp4",{type});
-      } catch(e) {
-        if(!controller.signal.aborted) throw e;
-      }
-    }
-  } finally {box.remove();}
-}
-async function submit(file, replaceId, replacementUrl) {
+async function submit(file, replaceId, replacementUrl, openOnPC = false) {
+  if (hosted) {
+    location.assign("/");
+    return;
+  }
   if (pending) return;
   const input = $("#url"),
     value = replacementUrl || input.value.trim();
-  if (!file && !replaceId && !input.reportValidity()) return;
+  if (!openOnPC && !file && !replaceId && !input.reportValidity()) return;
   clearTimeout(pasteTimer);
   pending = true;
   const button = $("#generate button");
   button.disabled = true;
   try {
-    if (hosted && !replaceId) {
+    if (!replaceId) {
       const consent = $("#retention");
       consent.returnValue = "";
       const confirmed = new Promise(resolve => consent.addEventListener("close", () => resolve(consent.returnValue === "start"), {once:true}));
@@ -872,14 +1122,20 @@ async function submit(file, replaceId, replacementUrl) {
     focusedJobId = null;
     lastAppliedSync = ++syncSequence;
     location.hash = "overview";
+    if (openOnPC) {
+      setJob("Choose a video in the Windows file picker…");
+      const job = await api("/api/desktop/open",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(prefs)});
+      if (job.cancelled) { setJob(""); return; }
+      focusedJobId = job.id;
+      await sync();
+      return;
+    }
     setJob(file ? "Importing " + file.name + "…" : "Opening your video link…");
     if (hosted && Date.now() - connectedAt > 10 * 60_000) engineOrigin = "";
     if (hosted && !engineOrigin) {
       setJob("Starting your private cloud studio…");
       await connectEngine();
     }
-    if (!replaceId && !hosted && !file && /\.(mp4|m4v|mov|mkv|webm|avi)(?:$|[?#])/i.test(value))
-      file = await fetchDirectFile(value);
     let project;
     if (file) {
       project = await api(replaceId ? "/api/projects/"+replaceId+"/source" : "/api/uploads/start",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -1044,8 +1300,20 @@ attach();
 $("#art").innerHTML = filmArt();
 render();
 if (hosted) {
-  $(".device").innerHTML = "<i></i> Cloud studio";
-  $("#import-help").textContent = "Paste a link to start. Groq may process audio for captions and use the transcript and video title to edit clips.";
+  $(".device").innerHTML = "<i></i> Previous cloud projects";
+  $("#import-help").textContent = "Review existing exports here. New clips are made in the Windows studio.";
+  $("#generate").hidden = true;
+  document.querySelector(".hero .support").innerHTML = '<a class="primary" href="/">Get the Windows studio</a>';
+} else {
+  $(".device").innerHTML = "<i></i> Local studio";
+  const openLocal = $("#open-pc");
+  openLocal.hidden = false;
+  openLocal.title = "Read the original file directly. Recommended for multi-hour recordings.";
+  openLocal.onclick = () => submit(null, null, null, true);
+  $("#import-help").textContent = "Paste a video link to make clips on this PC. If Groq is configured, it can transcribe audio and help edit the reels.";
+  $("#retention-description").textContent = "The hour starts when your import begins, including editing time. Save your finished clips before the deadline. Viralo removes expired project files while the engine runs, or the next time you start it. Any videos you downloaded and your original files stay on your PC.";
+}
+{
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshDeadlines(); });
   window.addEventListener("focus", refreshDeadlines);
   document.addEventListener("click", event => {

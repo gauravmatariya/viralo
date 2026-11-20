@@ -887,3 +887,876 @@ textarea {
   }
 }
 .managed-project{position:relative;min-width:0}.managed-project>.card{width:100%;height:100%}.delete-project{position:absolute;top:9px;right:9px;background:#19131cf2;color:#ffbdc7;border:1px solid #986570;border-radius:6px;padding:5px 9px;font-size:13px}.delete-confirm{background:#a8324a;border-radius:7px;padding:9px 12px;color:white}
+
+/* ==========================================================================
+   VIRALO STUDIO — CINEMATIC VFX LOADING & PROCESSING INTERFACE
+   ========================================================================== */
+
+.vfx-card {
+  position: relative;
+  overflow: hidden;
+  margin: 24px 0 28px;
+  padding: 24px 28px;
+  background: radial-gradient(ellipse at 80% 10%, #2a1645 0%, #151122 55%, #0e0d16 100%);
+  border: 1px solid rgba(168, 85, 247, 0.4);
+  border-radius: 18px;
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.8),
+              0 0 35px -5px rgba(168, 85, 247, 0.25),
+              inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(20px);
+  color: #f3effc;
+  transition: border-color 0.4s ease, box-shadow 0.4s ease;
+  animation: vfxCardEnter 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes vfxCardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.vfx-backdrop-glow {
+  position: absolute;
+  top: -40%;
+  right: -20%;
+  width: 450px;
+  height: 450px;
+  background: radial-gradient(circle, rgba(168, 85, 247, 0.22) 0%, rgba(99, 102, 241, 0.1) 45%, transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+  filter: blur(40px);
+}
+
+.vfx-cyber-grid {
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(rgba(168, 85, 247, 0.05) 1px, transparent 1px),
+                    linear-gradient(90deg, rgba(168, 85, 247, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+  mask-image: radial-gradient(ellipse at 60% 50%, black 20%, transparent 80%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.vfx-scanline {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(192, 132, 252, 0.7), transparent);
+  box-shadow: 0 0 12px #c084fc;
+  opacity: 0.6;
+  pointer-events: none;
+  z-index: 1;
+  animation: vfxScanline 4s linear infinite;
+}
+
+@keyframes vfxScanline {
+  0% { transform: translateY(-10px); opacity: 0; }
+  10% { opacity: 0.7; }
+  90% { opacity: 0.7; }
+  100% { transform: translateY(340px); opacity: 0; }
+}
+
+/* Header */
+.vfx-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.vfx-title-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.vfx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.25);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  color: #e9d5ff;
+  text-transform: uppercase;
+}
+
+.vfx-badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c084fc;
+  box-shadow: 0 0 8px #c084fc, 0 0 14px #a855f7;
+  animation: vfxPulseDot 1.4s ease-in-out infinite;
+}
+
+@keyframes vfxPulseDot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.55; }
+}
+
+.vfx-project-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.3px;
+}
+
+.vfx-actions-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vfx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
+  transition: all 0.2s ease;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.vfx-btn-action {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.15);
+  color: #e2d9f3;
+}
+.vfx-btn-action:hover {
+  background: rgba(168, 85, 247, 0.2);
+  border-color: rgba(168, 85, 247, 0.5);
+  color: #fff;
+  box-shadow: 0 0 14px rgba(168, 85, 247, 0.3);
+}
+
+.vfx-btn-cancel {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+}
+.vfx-btn-cancel:hover {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fff;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.35);
+}
+
+.vfx-btn-review {
+  background: linear-gradient(135deg, #7c3aed, #a855f7);
+  border-color: #c084fc;
+  color: #fff;
+  box-shadow: 0 0 18px rgba(168, 85, 247, 0.4);
+}
+.vfx-btn-review:hover {
+  filter: brightness(1.15);
+  transform: translateY(-1px);
+}
+
+/* Viewport Layout */
+.vfx-stage-viewport {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  align-items: center;
+  gap: 28px;
+  padding: 22px 0 18px;
+}
+
+/* Reel Module */
+.vfx-reel-module {
+  position: relative;
+  width: 170px;
+  height: 170px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 600px;
+}
+
+.vfx-hologram-cone {
+  position: absolute;
+  inset: -15px;
+  background: radial-gradient(circle, rgba(168, 85, 247, 0.16) 0%, transparent 65%);
+  pointer-events: none;
+  animation: vfxHoloPulse 3s ease-in-out infinite;
+}
+
+@keyframes vfxHoloPulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.5; }
+  50% { transform: scale(1.08); opacity: 0.9; }
+}
+
+.vfx-reel-rig {
+  position: relative;
+  width: 155px;
+  height: 155px;
+  transform-style: preserve-3d;
+  filter: drop-shadow(0 0 18px rgba(168, 85, 247, 0.45));
+}
+
+.vfx-reel-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.vfx-ring-outer {
+  transform-origin: center;
+  animation: vfxSpinClockwise 14s linear infinite;
+}
+
+.vfx-ring-counter {
+  transform-origin: center;
+  animation: vfxSpinCounter 20s linear infinite;
+}
+
+.vfx-sprocket-wheel {
+  transform-origin: center;
+  animation: vfxSpinClockwise 8s linear infinite;
+}
+
+.vfx-spokes {
+  transform-origin: center;
+  animation: vfxSpinClockwise 8s linear infinite;
+}
+
+.vfx-core-aura {
+  animation: vfxCoreGlow 2.2s ease-in-out infinite alternate;
+}
+
+@keyframes vfxSpinClockwise {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes vfxSpinCounter {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes vfxCoreGlow {
+  from { transform: scale(0.9); opacity: 0.7; }
+  to { transform: scale(1.15); opacity: 1; }
+}
+
+/* Orbiting Particles */
+.vfx-orbiter {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fdf4ff;
+  box-shadow: 0 0 10px #c084fc, 0 0 18px #a855f7;
+  top: 50%;
+  left: 50%;
+  margin-top: -4px;
+  margin-left: -4px;
+}
+
+.orb-1 {
+  animation: vfxOrbit1 4s linear infinite;
+}
+.orb-2 {
+  animation: vfxOrbit2 6s linear infinite;
+  background: #67e8f9;
+  box-shadow: 0 0 10px #22d3ee, 0 0 16px #06b6d4;
+}
+.orb-3 {
+  animation: vfxOrbit3 8.5s linear infinite reverse;
+  background: #f472b6;
+  box-shadow: 0 0 10px #ec4899;
+}
+
+@keyframes vfxOrbit1 {
+  from { transform: rotate(0deg) translateX(76px) rotate(0deg); }
+  to { transform: rotate(360deg) translateX(76px) rotate(-360deg); }
+}
+
+@keyframes vfxOrbit2 {
+  from { transform: rotate(120deg) translateX(68px) rotate(-120deg); }
+  to { transform: rotate(480deg) translateX(68px) rotate(-480deg); }
+}
+
+@keyframes vfxOrbit3 {
+  from { transform: rotate(240deg) translateX(84px) rotate(-240deg); }
+  to { transform: rotate(600deg) translateX(84px) rotate(-600deg); }
+}
+
+/* Stage Overlay Over Reel */
+.vfx-stage-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Radar Scan (Connecting) */
+.vfx-radar-scan {
+  position: relative;
+  width: 140px;
+  height: 140px;
+}
+.vfx-radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(192, 132, 252, 0.6);
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.4);
+  animation: vfxRadarPulse 2s cubic-bezier(0.2, 0.8, 0.4, 1) infinite;
+}
+.ring-2 {
+  animation-delay: 1s;
+}
+@keyframes vfxRadarPulse {
+  0% { transform: scale(0.2); opacity: 1; }
+  100% { transform: scale(1.4); opacity: 0; }
+}
+
+/* Stream Particles (Transferring) */
+.vfx-stream-particles .vfx-particle {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 10px #38bdf8;
+}
+.p-1 { animation: vfxParticleIn 1.8s ease-in infinite; left: -10px; top: 40px; }
+.p-2 { animation: vfxParticleIn 2.2s ease-in infinite 0.5s; right: -10px; top: 110px; }
+.p-3 { animation: vfxParticleIn 1.6s ease-in infinite 0.9s; top: -10px; left: 80px; }
+.p-4 { animation: vfxParticleIn 2.0s ease-in infinite 1.3s; bottom: -10px; left: 100px; }
+
+@keyframes vfxParticleIn {
+  0% { transform: scale(0.4); opacity: 0; }
+  50% { opacity: 1; }
+  100% { transform: scale(1.6) translate(30px, 30px); opacity: 0; }
+}
+
+/* Laser Scanner (Analyzing) */
+.vfx-laser-scanner {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+.vfx-laser-line {
+  position: absolute;
+  width: 100%;
+  height: 2px;
+  background: #38bdf8;
+  box-shadow: 0 0 14px #38bdf8, 0 0 24px #60a5fa;
+  animation: vfxLaserSweep 2.2s ease-in-out infinite alternate;
+}
+@keyframes vfxLaserSweep {
+  from { top: 15%; }
+  to { top: 85%; }
+}
+
+/* Info Module */
+.vfx-info-module {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.vfx-status-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vfx-stage-heading {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  background: linear-gradient(100deg, #ffffff 30%, #d8b4fe 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.vfx-percent-display {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  color: #c084fc;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 16px rgba(192, 132, 252, 0.4);
+}
+
+.vfx-stage-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: #a79fc0;
+  line-height: 1.4;
+  min-height: 20px;
+}
+
+/* Audio Waveform Spectrum */
+.vfx-waveform-hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+}
+
+.vfx-wave-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 20px;
+}
+
+.vfx-wave-bar {
+  width: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to top, #7c3aed, #c084fc);
+  animation: vfxWaveDance 1.2s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i) * -0.06s);
+  min-height: 3px;
+}
+
+@keyframes vfxWaveDance {
+  0% { height: 4px; opacity: 0.4; }
+  50% { height: 18px; opacity: 1; }
+  100% { height: 7px; opacity: 0.6; }
+}
+
+.vfx-wave-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  color: #8b7ca8;
+}
+
+/* Progress Track */
+.vfx-progress-container {
+  width: 100%;
+}
+
+.vfx-progress-track {
+  position: relative;
+  height: 9px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
+}
+
+.vfx-progress-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #7c3aed 0%, #a855f7 40%, #ec4899 80%, #f43f5e 100%);
+  box-shadow: 0 0 16px rgba(168, 85, 247, 0.8), 0 0 30px rgba(236, 72, 153, 0.5);
+  transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.vfx-progress-head {
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  bottom: -2px;
+  width: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 10px #fff, 0 0 20px #c084fc;
+}
+
+.vfx-progress-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.35) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: vfxProgressSheen 2.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes vfxProgressSheen {
+  0% { transform: translateX(-100%); }
+  45%, 100% { transform: translateX(100%); }
+}
+
+/* Indeterminate Mode */
+.vfx-card.is-indeterminate .vfx-progress-fill {
+  width: 35% !important;
+  animation: vfxIndeterminate 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes vfxIndeterminate {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(350%); }
+}
+
+/* Metrics HUD */
+.vfx-metrics-hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 22px;
+  padding-top: 4px;
+}
+
+.vfx-metric-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vfx-metric-key {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  color: #8c82a5;
+  text-transform: uppercase;
+}
+
+.vfx-metric-val {
+  font-size: 13px;
+  color: #e4dcf7;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
+}
+
+/* Pipeline Track */
+.vfx-pipeline {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.vfx-pipe-step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+}
+
+.vfx-pipe-step:last-child {
+  flex: none;
+}
+
+.vfx-pipe-node {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1.5px solid rgba(255, 255, 255, 0.15);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #8f85a8;
+  transition: all 0.4s ease;
+  flex-shrink: 0;
+}
+
+.vfx-pipe-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #847a9e;
+  white-space: nowrap;
+  transition: color 0.4s ease;
+}
+
+.vfx-pipe-connector {
+  flex: 1;
+  height: 2px;
+  margin: 0 10px;
+  background: rgba(255, 255, 255, 0.08);
+  transition: background 0.4s ease;
+}
+
+/* Step States */
+.vfx-pipe-step.step-done .vfx-pipe-node {
+  background: rgba(34, 197, 94, 0.18);
+  border-color: #22c55e;
+  color: #4ade80;
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.35);
+}
+.vfx-pipe-step.step-done .vfx-pipe-name {
+  color: #cbd5e1;
+}
+.vfx-pipe-step.step-done .vfx-pipe-connector {
+  background: linear-gradient(90deg, #22c55e, rgba(168, 85, 247, 0.5));
+}
+
+.vfx-pipe-step.step-active .vfx-pipe-node {
+  background: rgba(168, 85, 247, 0.28);
+  border-color: #c084fc;
+  color: #fff;
+  box-shadow: 0 0 14px #a855f7, 0 0 24px rgba(168, 85, 247, 0.5);
+  animation: vfxActiveNode 1.8s ease-in-out infinite;
+}
+.vfx-pipe-step.step-active .vfx-pipe-name {
+  color: #f3e8ff;
+  font-weight: 700;
+}
+
+@keyframes vfxActiveNode {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+
+/* Paused State */
+.vfx-card.vfx-paused {
+  border-color: rgba(245, 158, 11, 0.55);
+  box-shadow: 0 20px 60px -10px rgba(0, 0, 0, 0.8), 0 0 35px -5px rgba(245, 158, 11, 0.25);
+}
+.vfx-card.vfx-paused .vfx-badge {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: #f59e0b;
+  color: #fef3c7;
+}
+.vfx-card.vfx-paused .vfx-badge-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 10px #f59e0b;
+  animation: none;
+}
+.vfx-card.vfx-paused .vfx-ring-outer,
+.vfx-card.vfx-paused .vfx-ring-counter,
+.vfx-card.vfx-paused .vfx-sprocket-wheel,
+.vfx-card.vfx-paused .vfx-spokes,
+.vfx-card.vfx-paused .vfx-wave-bar,
+.vfx-card.vfx-paused .vfx-orbiter {
+  animation-play-state: paused !important;
+}
+
+/* Reduced Motion & Tab Hidden */
+@media (prefers-reduced-motion: reduce) {
+  .vfx-ring-outer, .vfx-ring-counter, .vfx-sprocket-wheel, .vfx-spokes,
+  .vfx-orbiter, .vfx-wave-bar, .vfx-scanline, .vfx-progress-sheen {
+    animation: none !important;
+  }
+}
+.vfx-card.vfx-tab-hidden * {
+  animation-play-state: paused !important;
+}
+
+/* Completion Celebration Overlay */
+.vfx-complete-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(14, 13, 22, 0.92);
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  z-index: 10;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.vfx-complete-overlay.is-shown {
+  opacity: 1;
+  pointer-events: auto;
+}
+.vfx-success-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  animation: vfxSuccessPop 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+}
+.vfx-check-svg {
+  width: 64px;
+  height: 64px;
+  filter: drop-shadow(0 0 20px rgba(34, 197, 94, 0.5));
+}
+.vfx-success-text {
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: 1.5px;
+  color: #fff;
+}
+@keyframes vfxSuccessPop {
+  from { transform: scale(0.7); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* Responsive */
+@media (max-width: 780px) {
+  .vfx-stage-viewport {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+    gap: 18px;
+  }
+  .vfx-status-row {
+    justify-content: center;
+  }
+  .vfx-metrics-hud {
+    justify-content: center;
+  }
+  .vfx-pipeline {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   VIRALO STUDIO — PROFESSIONAL PRESET SELECTOR & SHOWCASE
+   ========================================================================== */
+
+.preset-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+  margin: 18px 0 26px;
+}
+
+.preset-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 18px;
+  background: #171622;
+  border: 1px solid #332d45;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: all 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+  text-align: left;
+}
+
+.preset-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(168, 85, 247, 0.6);
+  background: #1d1b2d;
+  box-shadow: 0 12px 30px -8px rgba(0, 0, 0, 0.5), 0 0 20px -3px rgba(168, 85, 247, 0.2);
+}
+
+.preset-card.is-selected {
+  border-color: #a855f7;
+  background: linear-gradient(145deg, #221c38 0%, #171526 100%);
+  box-shadow: 0 12px 35px -8px rgba(168, 85, 247, 0.35), 0 0 0 1.5px #a855f7;
+}
+
+.preset-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.preset-badge-tag {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 1.2px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  text-transform: uppercase;
+}
+
+.tag-viral { background: rgba(234, 179, 8, 0.2); color: #fde047; border: 1px solid rgba(234, 179, 8, 0.4); }
+.tag-gaming { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.4); }
+.tag-podcast { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); }
+.tag-film { background: rgba(59, 130, 246, 0.2); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.4); }
+.tag-story { background: rgba(249, 115, 22, 0.2); color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.4); }
+.tag-cyber { background: rgba(6, 182, 212, 0.2); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.4); }
+.tag-meme { background: rgba(236, 72, 153, 0.2); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.4); }
+.tag-luxury { background: rgba(217, 119, 6, 0.2); color: #fde68a; border: 1px solid rgba(217, 119, 6, 0.4); }
+.tag-adventure { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4); }
+
+.preset-radio-indicator {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid #5a5072;
+  display: grid;
+  place-items: center;
+  transition: all 0.2s ease;
+}
+
+.preset-card.is-selected .preset-radio-indicator {
+  border-color: #c084fc;
+  background: #a855f7;
+  box-shadow: 0 0 10px #c084fc;
+}
+
+.preset-radio-indicator::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  opacity: 0;
+  transform: scale(0.4);
+  transition: all 0.2s ease;
+}
+
+.preset-card.is-selected .preset-radio-indicator::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.preset-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+  margin: 0 0 4px;
+}
+
+.preset-summary {
+  font-size: 12.5px;
+  color: #a9a2be;
+  line-height: 1.35;
+  margin: 0 0 12px;
+  flex: 1;
+}
+
+.preset-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #8c82a7;
+}
+
+.preset-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+

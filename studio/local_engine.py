@@ -1,5 +1,6 @@
 """Viralo's single-user video studio. Run with python local_engine.py."""
 import argparse
+import base64
 import bisect
 import collections
 import concurrent.futures
@@ -18,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -31,6 +33,7 @@ import imageio_ffmpeg
 import numpy as np
 import yt_dlp
 import groq_client
+import long_video
 import project_retention
 
 
@@ -40,6 +43,8 @@ DATA = Path(os.environ.get("VIRALO_DATA_DIR", ROOT / ".viralo")).resolve()
 MODEL = Path(os.environ.get("VIRALO_WHISPER_MODEL", ROOT / "models" / "whisper-tiny"))
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 WORKERS = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+IMPORTS = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+EXPORT_SLOT = threading.BoundedSemaphore(1)
 LOCK = threading.RLock()
 DOWNLOADS = {}
 CHUNK_SIZE = 2 * 1024 * 1024
@@ -57,11 +62,18 @@ def settings(data):
     opts = {"aspectRatio": data.get("aspectRatio", "9:16"), "duration": data.get("duration", "auto"),
             "quality": str(data.get("quality", "720")), "style": data.get("style", "auto"),
             "framing": data.get("framing", "auto"),
+            "editPace": data.get("editPace", "auto"),
             "language": data.get("language", "auto"), "maxClips": data.get("maxClips") or 6,
             "keywords": str(data.get("keywords", ""))[:500], "musicVolume": data.get("musicVolume", 0.18),
             "importMode": "full" if data.get("importMode") == "full" else "fast"}
-    if (opts["quality"] not in ("480","720","1080","1440","2160") or opts["style"] not in ("auto","clean","punch","cinema")
-            or opts["framing"] not in ("auto","fit","fill")):
+    VALID_STYLES = (
+        "auto", "clean", "punch", "cinema",
+        "hyper_viral", "gaming_montage", "podcast_pro",
+        "cinematic_trailer", "documentary_story", "tech_futuristic",
+        "meme_pop", "minimal_luxury", "travel_sync"
+    )
+    if (opts["quality"] not in ("480","720","1080","1440","2160") or opts["style"] not in VALID_STYLES
+            or opts["framing"] not in ("auto","fit","fill","gameplay") or opts["editPace"] not in ("auto","original")):
         raise ValueError("Choose a supported quality and editing style.")
     if opts["aspectRatio"] not in RATIOS or opts["duration"] not in DURATIONS:
         raise ValueError("Choose a supported aspect ratio and clip duration.")
@@ -71,7 +83,11 @@ def settings(data):
         raise ValueError("Choose between 1 and 30 clips.")
     if not isinstance(opts["musicVolume"], (int, float)) or not 0 <= opts["musicVolume"] <= 1:
         raise ValueError("Choose a music volume from 0 to 1.")
-    for key, default in (("music", True), ("captions", True), ("headlines", False)):
+    from soundtracks import valid_choice
+    opts["soundtrack"] = data.get("soundtrack", "auto")
+    if not valid_choice(opts["soundtrack"]):
+        raise ValueError("Choose an available soundtrack.")
+    for key, default in (("music", True), ("captions", True), ("headlines", True), ("reactions", True)):
         opts[key] = data.get(key, default)
         if type(opts[key]) is not bool:
             raise ValueError(f"The {key} option should be on or off.")
@@ -144,7 +160,15 @@ def save_state(folder, state):
     with LOCK:
         temp = folder / "project.json.tmp"
         temp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-        os.replace(temp, folder / "project.json")
+        # Windows may briefly hold a shared file handle after another process reads progress.
+        for attempt in range(6):
+            try:
+                os.replace(temp, folder / "project.json")
+                return
+            except PermissionError:
+                if os.name != "nt" or attempt == 5:
+                    raise
+                time.sleep(.02 * (2 ** attempt))
 
 
 def update(folder, **fields):
@@ -164,6 +188,8 @@ def new_job(source, title, opts, library=None):
              "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat()}
     if os.environ.get("VIRALO_RETENTION") == "1":
         project_retention.register(state)
+    elif not os.environ.get("VIRALO_SITE_ORIGIN"):
+        state["expiresAt"] = project_retention.deadline(state)
     folder.mkdir(parents=True)
     save_state(folder, state)
     return folder, state
@@ -180,10 +206,8 @@ def completed_youtube_projects(library, watch_url):
             continue
         try:
             state = read_state(folder)
-            if os.environ.get("VIRALO_SITE_ORIGIN"):
-                from project_retention import expired
-                if expired(state):
-                    continue
+            if project_retention.expired(state):
+                continue
             if (state["id"] == folder.name and state["status"] == "completed"
                     and check_url(state.get("originalUrl") or state["source"]) == watch_url):
                 matches.append(state)
@@ -271,44 +295,6 @@ def download_source(url, folder, opts):
     file_url = file_link(url, EXTENSIONS)
     if file_url:
         return download(file_url, folder, UPLOAD_LIMIT, report)
-    # --- YouTube Proxy: download via external Colab proxy if configured ---
-    _yt_proxy = os.environ.get("YOUTUBE_PROXY", "").strip().rstrip("/")
-    if _yt_proxy and url.startswith("https://www.youtube.com/watch?v="):
-        report(label="Downloading via proxy server")
-        import urllib.request, urllib.error
-        proxy_url = _yt_proxy + "/download"
-        payload = json.dumps({"url": url, "quality": opts.get("quality", "720")}).encode()
-        req = urllib.request.Request(proxy_url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
-                if resp.status == 200 and resp.getheader("Content-Type", "").startswith(("video/", "application/octet")):
-                    dest = folder / "source.mp4"
-                    total = int(resp.getheader("Content-Length") or 0)
-                    received = 0
-                    with dest.open("wb") as f:
-                        while block := resp.read(256 * 1024):
-                            received += len(block)
-                            f.write(block)
-                            report(label="Downloading via proxy", received=received, total=total or None)
-                    if received > 0:
-                        # Get title via /info endpoint
-                        _title = "Imported video"
-                        try:
-                            info_req = urllib.request.Request(_yt_proxy + "/info", data=json.dumps({"url": url}).encode(), headers={"Content-Type": "application/json"}, method="POST")
-                            with urllib.request.urlopen(info_req, timeout=10) as info_resp:
-                                _title = json.loads(info_resp.read()).get("title", _title)
-                        except Exception:
-                            pass
-                        return {"file": dest.name, "title": _title}
-                else:
-                    body = resp.read(1024).decode("utf-8", "replace")
-                    raise ValueError(f"Proxy error: {body}")
-        except urllib.error.HTTPError as e:
-            body = e.read(1024).decode("utf-8", "replace")
-            raise ValueError(f"Proxy download failed: {body}") from e
-        except urllib.error.URLError:
-            pass  # Proxy unreachable, fall through to direct download
-    # --- End YouTube Proxy ---
     params = {
         "noplaylist": True, "playlistend": 1, "restrictfilenames": True,
         "outtmpl": str(folder / "source.%(ext)s"),
@@ -318,14 +304,6 @@ def download_source(url, folder, opts):
         "socket_timeout": 30, "retries": 2, "fragment_retries": 2, "cachedir": False,
         "match_filter": yt_dlp.utils.match_filter_func("!is_live"),
     }
-    # Inject YouTube cookies from environment to bypass bot detection on cloud.
-    _yt_cookies = os.environ.get("YOUTUBE_COOKIES", "").strip()
-    if _yt_cookies:
-        _cookie_file = folder / "yt_cookies.txt"
-        if not _yt_cookies.startswith("# Netscape"):
-            _yt_cookies = "# Netscape HTTP Cookie File\n" + _yt_cookies
-        _cookie_file.write_text(_yt_cookies, encoding="utf-8")
-        params["cookiefile"] = str(_cookie_file)
     if shutil.which("node"):
         params["js_runtimes"] = {"node": {"path": shutil.which("node")}}
     try:
@@ -411,6 +389,8 @@ def download_source(url, folder, opts):
                     if title:
                         media["title"] = title
                     return dict(media, sourceFileLink=link)
+            if not os.environ.get("VIRALO_SITE_ORIGIN"):
+                raise ValueError("YouTube requires sign-in for this video on this connection. Use an original file or a downloadable video link.") from exc
             raise ValueError("YouTube requires sign-in for this cloud download. Add an original video file or a downloadable file link to continue this project.") from exc
         raise ValueError("The platform could not provide this public video. It may require sign-in, be restricted, or be unavailable from this network. Upload the source file to continue.") from exc
 
@@ -436,11 +416,18 @@ def ffmpeg(args, folder, check=True):
     return proc
 
 
-def signals(source, folder, duration, has_audio, quick_scan=False):
+def signals(source, folder, duration, has_audio, quick_scan=False, speech_pcm=None, source_start=None):
     size = math.ceil(duration)
     args = ["-protocol_whitelist", "file,pipe", "-i", source]
+    if source_start is not None:
+        args = ["-ss", str(source_start), "-t", str(duration), *args]
     decode = ["-skip_frame","nokey"] if quick_scan else []
-    pixels = ffmpeg([*decode, *args, "-an", "-vf", "fps=1,scale=32:18", "-pix_fmt", "gray", "-f", "rawvideo", "-"], folder).stdout
+    scan = [*decode, *args, "-map","0:v:0", "-an", "-vf", "fps=1,scale=32:18", "-pix_fmt", "gray", "-f", "rawvideo", "-"]
+    sample_rate = groq_client.SAMPLE_RATE if speech_pcm else 2000
+    raw = speech_pcm or folder / "energy.pcm"
+    if has_audio:
+        scan += ["-map","0:a:0", "-vn", "-ac",1, "-ar",sample_rate, "-f","s16le",raw]
+    pixels = ffmpeg(scan, folder).stdout
     frames = np.frombuffer(pixels[:len(pixels)//576*576], dtype=np.uint8).reshape(-1, 576)
     motion = np.zeros(size, dtype=np.float32)
     if len(frames) > 1:
@@ -449,17 +436,18 @@ def signals(source, folder, duration, has_audio, quick_scan=False):
     audio = np.zeros(size, dtype=np.float32)
     if has_audio:
         # Raw low-rate samples stay on disk; the matrix view does not retain hours of audio in RAM.
-        raw = folder / "energy.pcm"
-        ffmpeg([*args, "-vn", "-ac", 1, "-ar", 2000, "-f", "s16le", raw], folder)
-        if raw.stat().st_size >= 4000:
+        if raw.stat().st_size >= 2*sample_rate:
             pcm = np.memmap(raw, dtype="<i2", mode="r")
-            n = min(len(pcm)//2000, size)
+            n = min(len(pcm)//sample_rate, size)
             for start in range(0, n, 60):
                 end = min(start + 60, n)
-                chunk = pcm[start*2000:end*2000].reshape(-1, 2000).astype(np.float32)
+                chunk = pcm[start*sample_rate:end*sample_rate].reshape(-1, sample_rate).astype(np.float32)
                 audio[start:end] = np.sqrt(np.mean(chunk*chunk, axis=1))
             del pcm
-        raw.unlink(missing_ok=True)
+        if speech_pcm is None:
+            raw.unlink(missing_ok=True)
+    if source_start is not None:
+        return audio, motion
     def scale(array):
         lo, hi = np.percentile(array, (10, 95))
         return np.clip((array-lo) / max(hi-lo, 1), 0, 1)
@@ -473,7 +461,7 @@ def speech_model():
                         cpu_threads=min(8, os.cpu_count() or 2), local_files_only=True)
 
 
-def transcribe(source, opts, duration, folder, progress_range=(22, 53), source_start=0, speech_providers=None):
+def transcribe(source, opts, duration, folder, progress_range=(22, 53), source_start=0, speech_providers=None, prepared_pcm=None):
     relay = groq_client.session_for("transcribe")
     local = (MODEL / "model.bin").is_file() and importlib.util.find_spec("faster_whisper") is not None
     if not local and relay is None:
@@ -493,8 +481,11 @@ def transcribe(source, opts, duration, folder, progress_range=(22, 53), source_s
             update(folder, progress=step, language=detected_language, speechProviders=speech_providers.copy())
             last = step
     try:
-        ffmpeg(["-ss",str(source_start),"-protocol_whitelist", "file,pipe", "-i", source, "-t",str(duration),"-vn", "-ac", 1,
-                "-ar", groq_client.SAMPLE_RATE, "-f", "s16le", pcm_path], folder)
+        if prepared_pcm is None:
+            ffmpeg(["-ss",str(source_start),"-protocol_whitelist", "file,pipe", "-i", source, "-t",str(duration),"-vn", "-ac", 1,
+                    "-ar", groq_client.SAMPLE_RATE, "-f", "s16le", pcm_path], folder)
+        else:
+            pcm_path = prepared_pcm
         if not pcm_path.stat().st_size:
             return [], "No audio samples were available for speech detection."
         language = None if opts["language"] == "auto" else opts["language"]
@@ -687,7 +678,8 @@ def post_copy(transcript, title, start, end, index):
                                  and not any(c in w for c in "/\\:@"))
     tags = [f"#{term}" for term, _ in topics.most_common(5)] or ["#Highlights"]
     excerpt = transcript if len(transcript) <= 280 else transcript[:277].rsplit(" ", 1)[0] + "…"
-    description = excerpt or f"{title} • {timecode(start)[3:8]}–{timecode(end)[3:8]}"
+    stamp = slice(0 if end >= 3600 else 3, 8)
+    description = excerpt or f"{title} • {timecode(start)[stamp]}–{timecode(end)[stamp]}"
     return clip_title, description, tags
 
 
@@ -700,73 +692,134 @@ def output_dimensions(source, opts):
 
 
 def render_clip(source, folder, index, start, end, has_audio, opts, captions, clip_title):
+    from portrait_edit import (accent_curve, accent_zoom, edited_audio, follow_subject,
+                               hardware_encoder, kept_frames)
+
     width, height = output_dimensions(source, opts)
-    length = end-start
-    args = ["-ss", f"{start:.3f}", "-protocol_whitelist", "file,pipe", "-i", source]
+    source_span = end - start
+    segments = opts.get("editSegments") or [(0., source_span)]
+    if any(not 0 <= a < b <= source_span + .002 for a, b in segments) or any(
+            b > c for (_, b), (c, _) in zip(segments, segments[1:])):
+        raise ValueError("The selected cuts exceed the source highlight.")
+    length = sum(b-a for a, b in segments)
+    spliced = (len(segments) > 1 or segments[0][0] > .001 or segments[0][1] < source_span-.001)
+    accents = list(opts.get("accentTimes") or [])
+    emphasis = opts.get("emphasisTime")
+    if isinstance(emphasis, (float, int)) and 0 <= emphasis < length:
+        accents = [emphasis, *(t for t in accents if abs(t-emphasis) >= 1.6)]
+    accents = sorted(t for t in accents[:3] if 0 <= t < length)
+    args = ["-ss", f"{start:.6f}", "-t", f"{source_span:.6f}", "-protocol_whitelist", "file,pipe", "-i", source]
     # Preserve game HUDs and faces in wide footage by fitting the full frame
     # over an edge-to-edge blurred background at the requested aspect ratio.
+    back_width, back_height = max(2, width//8*2), max(2, height//8*2)
+    blur = min(8, (min(back_width, back_height)-1)//4)
+    fore_y = "(H-h)/2"
+    if accents:
+        # Lift the intact widescreen picture on an accent, leaving space for captions.
+        fore_y = f"'(H-h)*(.5-.15*min(1,{accent_curve(accents, 't')}))'"
     video_filter = (
         f"[0:v:0]fps=30,split=2[back][front];"
-        f"[back]scale={width//4}:{height//4}:force_original_aspect_ratio=increase,"
-        f"crop={width//4}:{height//4},boxblur=8:1,scale={width}:{height},eq=brightness=-0.08[bg];"
+        f"[back]scale={back_width}:{back_height}:force_original_aspect_ratio=increase,"
+        f"crop={back_width}:{back_height},boxblur={blur}:1,scale={width}:{height},eq=brightness=-0.08[bg];"
         f"[front]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];"
-        "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1"
+        f"[bg][fg]overlay=(W-w)/2:{fore_y},setsar=1"
     )
     with av.open(str(source), options={"protocol_whitelist":"file,pipe"}) as media:
         stream = media.streams.video[0]
         original_ratio = stream.width / stream.height
-        if abs(original_ratio-width/height) < .002:
+        first_frame = next(media.decode(stream), None)
+        if first_frame is not None and getattr(first_frame, "rotation", 0) % 180 == 90:
+            original_ratio = 1 / original_ratio
+        fills_frame = abs(original_ratio-width/height) < .002
+        if fills_frame:
             video_filter = f"[0:v:0]fps=30,scale={width}:{height},setsar=1"
     framing = opts.get("framing", "auto")
-    center = .5 if framing == "fill" else None
-    if framing == "auto" and original_ratio > width / height * 1.4:
-        # Reframe only if one crop contains most of the measured motion.
-        sample = ffmpeg(["-skip_frame","nokey",*args,"-t",str(length),"-an","-vf","fps=1,scale=96:54",
-                         "-pix_fmt","gray","-f","rawvideo","-"],folder,check=False).stdout
-        frames = np.frombuffer(sample[:len(sample)//5184*5184],np.uint8).reshape(-1,54,96)
-        if len(frames)>1:
-            activity = np.abs(np.diff(frames[:,5:43].astype(np.int16),axis=0)).mean(axis=(0,1))
-            span = max(2,min(95,round(96*width/height/original_ratio)))
-            sums = np.convolve(activity,np.ones(span),mode="valid")
-            if activity.mean() > .8 and sums.max() > .60*activity.sum():
-                center = (int(sums.argmax()) + span/2)/96
+    opts["appliedFraming"] = "original" if fills_frame else "fit"
+    center = "0.5" if framing == "fill" else None
+    if framing in ("auto", "gameplay") and original_ratio > width / height * 1.4:
+        if height > width:
+            from facecam import framing_plan
+            camera_effect = (lambda w,h: accent_zoom(accents, w,h)) if accents else None
+            center, split_filter = framing_plan(ffmpeg, args, folder, source_span, original_ratio, width, height,
+                                                framing, camera_effect=camera_effect)
+            if split_filter:
+                video_filter = split_filter
+                opts["appliedFraming"] = "facecam"
+        elif framing == "auto":
+            center = follow_subject(ffmpeg, args, folder, source_span, original_ratio, width / height)
     if center is not None:
+        opts["appliedFraming"] = "fill" if framing == "fill" else "follow"
         video_filter = (f"[0:v:0]fps=30,crop=w='min(iw,ih*{width}/{height})':h='min(ih,iw*{height}/{width})':"
-                        f"x='max(0,min(iw-ow,iw*{center:.4f}-ow/2))':y=(ih-oh)/2,scale={width}:{height},setsar=1")
+                        f"x='max(0,min(iw-ow,iw*({center})-ow/2))':y=(ih-oh)/2,scale={width}:{height},setsar=1")
+    if spliced:
+        splice = kept_frames(segments)
+        if opts["appliedFraming"] == "follow":
+            # The moving crop needs source time. Splice just after the crop and before scaling.
+            video_filter = video_filter.replace(",scale=", "," + splice + ",scale=", 1)
+        else:
+            # Composite only frames retained in the edit. Accents use the output clock.
+            video_filter = video_filter.replace("fps=30,", "fps=30," + splice + ",", 1)
+    if accents and (center is not None or (fills_frame and framing not in ("fit", "gameplay"))):
+        video_filter += accent_zoom(accents, width, height, style=opts.get("style", "auto"))
+    clip_style = opts.get("style", "auto")
+    if clip_style == "cinematic_trailer":
+        video_filter += ",eq=contrast=1.06:saturation=1.08"
+    elif clip_style == "tech_futuristic":
+        video_filter += ",eq=contrast=1.08:saturation=1.12"
+    elif clip_style == "minimal_luxury":
+        video_filter += ",eq=contrast=1.02:saturation=0.96:brightness=0.01"
+    elif clip_style == "gaming_montage":
+        video_filter += ",eq=contrast=1.08:saturation=1.18"
+    elif clip_style == "hyper_viral":
+        video_filter += ",eq=contrast=1.06:saturation=1.16"
+    elif clip_style == "travel_sync":
+        video_filter += ",eq=contrast=1.06:saturation=1.18"
     font = "Nirmala UI" if os.name == "nt" else "sans-serif"
     font_source = ""
-    if os.environ.get("VIRALO_SITE_ORIGIN"):
+    if os.name != "nt" and os.environ.get("VIRALO_SITE_ORIGIN"):
         font = "Noto Sans Devanagari" if opts["language"] == "hi" else "Noto Sans"
         font_source = f":fontsdir={ROOT / 'fonts'}"
     animated = folder / f"clip-{index}.ass"
-    if opts["captions"] and animated.is_file():
+    styled_overlay = opts.get("styledOverlay", False) and animated.is_file()
+    if styled_overlay or (opts["captions"] and animated.is_file()):
         video_filter += f",subtitles={animated.name}{font_source}"
     elif opts["captions"] and captions.is_file():
         video_filter += f",subtitles={captions.name}{font_source}:force_style='FontName={font},Fontsize=15,Bold=1,Outline=2,Shadow=0,Alignment=2,MarginV=20'"
-    if opts["headlines"]:
+    if opts["headlines"] and not styled_overlay:
         hook_file = folder / f"hook-{index}.txt"
         hook_file.write_text(clip_title[:80], encoding="utf-8")
         video_filter += f",drawtext=textfile={hook_file.name}:expansion=none:fontsize=25:fontcolor=white:borderw=2:x=(w-tw)/2:y=h*0.1:enable='lt(t,3)'"
     filters = [video_filter + "[v]"]
+    voice = "[0:a:0]"
+    if spliced and has_audio:
+        filters.extend(edited_audio(segments, source_span))
+        voice = "[editedvoice]"
     audio_map = []
     if opts["music"]:
-        args += ["-stream_loop", "-1", "-i", folder / ("music-" + opts.get("mood", "lofi") + ".wav")]
+        track = opts.get("musicFile") or folder / ("music-" + opts.get("mood", "lofi") + ".wav")
+        args += ["-stream_loop", "-1", "-protocol_whitelist", "file,pipe", "-i", track]
         bed = (f"[1:a:0]volume={opts['musicVolume']:.3f},afade=t=in:d=0.4,"
                f"afade=t=out:st={max(0,length-.5):.3f}:d=0.5")
         if has_audio:
-            filters += [bed + "[bed]", "[0:a:0]asplit=2[voice][key]",
+            filters += [bed + "[bed]", voice + "asplit=2[voice][key]",
                         "[bed][key]sidechaincompress=threshold=0.08:ratio=3[ducked]",
                         "[voice][ducked]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.97[a]"]
         else:
             filters.append(bed + "[a]")
         audio_map = ["-map", "[a]"]
     elif has_audio:
-        audio_map = ["-map", "0:a:0"]
+        audio_map = ["-map", voice if spliced else "0:a:0"]
     path = folder / f"clip-{index}.mp4"
-    ffmpeg([*args, "-filter_complex_threads", 2, "-filter_complex", ";".join(filters),
-            "-map", "[v]", *audio_map, "-t", f"{length:.3f}", "-threads", 4,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", 20, "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "128k", "-ac", 2, "-movflags", "+faststart", path], folder)
+    inputs = [*args, "-filter_complex_threads", 2, "-filter_complex", ";".join(filters),
+              "-map", "[v]", *audio_map, "-map_metadata", "0", "-t", f"{length:.3f}", "-threads", 4]
+    if opts.get("musicCredit"):
+        inputs += ["-metadata", "comment=" + opts["musicCredit"]]
+    output = ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", 2, "-movflags", "+faststart", path]
+    # At smaller sizes the cost of transferring frames to the GPU can exceed the encode time.
+    hardware = hardware_encoder(FFMPEG) if min(width, height) >= 1080 else ()
+    if hardware and ffmpeg([*inputs, *hardware, *output], folder, check=False).returncode == 0:
+        return path
+    ffmpeg([*inputs, "-c:v", "libx264", "-preset", "veryfast", "-crf", 20, *output], folder)
     return path
 
 
@@ -800,7 +853,7 @@ def import_link(folder):
         media = json.loads(receipt.read_text("utf-8"))
         update(folder, title=state["title"] if state.get("originalUrl") else media["title"], stage="Analyzing video",
                sourceFileLink=media.get("sourceFileLink"))
-    process(folder, state["options"], media=media)
+    WORKERS.submit(process, folder, state["options"], media=media)
 
 
 def transfer_action(folder, action):
@@ -819,7 +872,7 @@ def transfer_action(folder, action):
             state = update(folder, status="uploading" if upload else "processing",
                            stage="Uploading video" if upload else "Queued")
             if not upload:
-                WORKERS.submit(import_link, folder)
+                IMPORTS.submit(import_link, folder)
             return state
         child = DOWNLOADS.get(folder)
         if child and child.poll() is None:
@@ -839,19 +892,53 @@ def transfer_action(folder, action):
 
 def process(folder, opts, source=None, media=None):
     try:
-        media = media or {"file":source.name}
+        media = media or {"file":str(source.resolve())}
         state = read_state(folder)
         title = state["title"]
         speech_providers = state.get("speechProviders", [])
         selective = bool(media.get("sections"))
         sections = media["sections"] if selective else [{"file":media["file"], "start":0}]
         warnings = ["Highlights and transcript cover the most replayed sections of this video."] if selective else []
+        if selective:
+            update(folder, analysisCoverage={"mode":"replay", "sourceSeconds":media.get("duration"),
+                   "seconds":sum(section["end"]-section["start"] for section in sections),
+                   "candidates":len(sections), "ranking":"YouTube replays"})
         scanned = None
-        if not selective and opts.get("importMode","fast")=="fast" and not opts["keywords"].strip():
+        render_progress = 12
+        if not selective and opts.get("importMode","fast") == "fast":
             source = folder / media["file"]
             span, sound = inspect_media(source)
             window = (DURATIONS[opts["duration"]] or 38)+10
-            if span >= max(300, 2*opts["maxClips"]*window):
+            if span >= 3600:
+                def scan_progress(offset):
+                    update(folder, stage=f"Scanning timeline · {timecode(offset)[:8]} of {timecode(span)[:8]}",
+                           duration=span, progress=12+int(23*offset/span))
+                scanned = long_video.scan_timeline(span,
+                    lambda start, length: signals(source, folder, length, sound, quick_scan=True, source_start=start),
+                    scan_progress)
+                rows = long_video.candidates(span, window, opts["maxClips"], *scanned)
+                for index, row in enumerate(rows):
+                    length = row["end"] - row["start"]
+                    progress_range = (35+int(23*index/len(rows)), 35+int(23*(index+1)/len(rows)))
+                    update(folder, stage=f"Reviewing candidate {index+1} of {len(rows)}", progress=progress_range[0])
+                    if sound:
+                        row["words"], row["warning"] = transcribe(source, opts, length, folder,
+                            progress_range=progress_range, source_start=row["start"], speech_providers=speech_providers)
+                    else:
+                        row["words"], row["warning"] = [], "The source has no audio track. Highlights use scene changes."
+                update(folder, stage="Comparing candidate highlights", progress=58)
+                chosen, used_ai = long_video.rank_candidates(rows, opts["maxClips"], opts["keywords"],
+                    groq_client.session_for("rank") if any(row["words"] for row in rows) else None)
+                sections = [dict(row, file=media["file"]) for row in chosen]
+                media["duration"] = span
+                selective = True
+                render_progress = 60
+                warnings = ["The full timeline was scanned for visual activity and audio changes. "
+                            "Speech analysis covers shortlisted sections."]
+                update(folder, analysisCoverage={"mode":"timeline", "seconds":span, "candidates":len(rows),
+                       "ranking":"Groq" if used_ai else "Local",
+                       "speechWindows":sum(bool(row["words"]) for row in rows)})
+            elif not opts["keywords"].strip() and span >= max(300, 2*opts["maxClips"]*window):
                 update(folder,stage="Scanning audio and keyframes for highlights",duration=span,progress=12)
                 scanned = signals(source,folder,span,sound,quick_scan=True)
                 ranked = highlights(span,[],*scanned,opts,target_length=window)
@@ -867,18 +954,24 @@ def process(folder, opts, source=None, media=None):
             total, audio_track = inspect_media(source)
             offset = section["start"]
             def percent(fraction):
-                return int(12+87*(section_index+fraction)/len(sections))
+                return int(render_progress+(99-render_progress)*(section_index+fraction)/len(sections))
             suffix = f" · section {section_index+1}/{len(sections)}" if selective else ""
             update(folder, stage="Finding scene changes and audio peaks"+suffix, progress=percent(0), duration=media.get("duration",total))
             seek = offset if scanned is not None else 0
+            prepared_pcm = None
             if scanned is not None:
                 total = section["end"]-offset
                 audio,motion = [v[int(offset):int(offset)+math.ceil(total)] for v in scanned]
             else:
-                audio, motion = signals(source, folder, total, audio_track)
-            update(folder, stage="Transcribing speech"+suffix, progress=percent(.12))
-            words, warning = transcribe(source, opts, total, folder, (percent(.12),percent(.50)),seek,speech_providers) if audio_track else (
-                [], "The source has no audio track. Highlights use scene changes.")
+                prepared_pcm = folder / "speech.pcm" if audio_track else None
+                audio, motion = signals(source, folder, total, audio_track, speech_pcm=prepared_pcm)
+            if "words" in section:
+                words, warning = section["words"], section["warning"]
+            else:
+                update(folder, stage="Transcribing speech"+suffix, progress=percent(.12))
+                words, warning = transcribe(source, opts, total, folder, progress_range=(percent(.12),percent(.50)),
+                    source_start=seek, speech_providers=speech_providers, prepared_pcm=prepared_pcm) if audio_track else (
+                    [], "The source has no audio track. Highlights use scene changes.")
             if warning and warning not in warnings:
                 warnings.append(warning)
             transcript_words.extend((a+offset,b+offset,w) for a,b,w in words)
@@ -891,29 +984,53 @@ def process(folder, opts, source=None, media=None):
                 update(folder, stage=f"Rendering highlight {i} of {len(sections) if selective else len(chosen)}",
                        progress=percent(.51+.48*index/len(chosen)))
                 srt = folder / f"clip-{i}.srt"
-                transcript = caption_file(srt, words, start, end)
+                from pacing import edit_timeline
+                segments, reel_words, accents_at = edit_timeline(start, end, words, audio, motion,
+                                                                 opts.get("editPace", "auto"),
+                                                                 style=opts.get("style", "auto"))
+                reel_length = sum(b - a for a, b in segments)
+                transcript = caption_file(srt, reel_words, 0, reel_length)
                 clip_title, description, tags = post_copy(transcript, title, start+offset, end+offset, i)
                 from reel_editor import direct_edit, styled_captions
                 update(folder, stage=f"Editing reel {i}", progress=percent(.51+.48*index/len(chosen)))
-                edit = direct_edit(title, transcript, opts, rank)
+                edit = direct_edit(title, transcript, opts, rank, timed_words=reel_words)
+                emphasis_time = edit.get("emphasisTime") if opts.get("editPace") != "original" else None
+                if emphasis_time is not None and 0 <= emphasis_time < reel_length:
+                    accents_at = sorted([emphasis_time] + [t for t in accents_at if abs(t - emphasis_time) >= 3][:2])
                 if edit["generated"]:
                     clip_title, description, tags = edit["title"], edit["description"], edit["tags"]
-                render_opts = dict(opts, mood=edit["music"])
-                bed = folder / ("music-" + edit["music"] + ".wav")
-                if opts["music"] and not bed.exists():
-                    compose_music(bed, edit["music"])
-                if opts["captions"] and edit["style"] != "clean":
-                    styled_captions(srt.with_suffix(".ass"), words, start, end, edit["style"], opts["aspectRatio"])
+                track = {}
+                if opts["music"]:
+                    from soundtracks import select_track
+                    track = select_track(folder.parent, opts.get("soundtrack", "auto"), edit["music"])
+                    if track.get("credit"):
+                        description += "\n\n" + track["credit"]
+                    if not track["file"]:
+                        bed = folder / ("music-" + track["mood"] + ".wav")
+                        if not bed.exists():
+                            compose_music(bed, track["mood"])
+                overlay = srt.with_suffix(".ass")
+                accents = styled_captions(overlay, reel_words, 0, reel_length, edit["style"], opts["aspectRatio"],
+                                          captions=opts["captions"], headlines=opts.get("headlines", True),
+                                          reaction=opts.get("reactions", True), source_title=title,
+                                          edit_title=clip_title if edit["generated"] else "", emphasis_time=emphasis_time)
+                render_opts = dict(opts, style=edit["style"], mood=track.get("mood") or edit["music"], musicFile=track.get("file"),
+                                   musicCredit=track.get("credit", ""), styledOverlay=overlay.is_file(), headlines=False,
+                                   editSegments=segments, accentTimes=accents_at)
                 path = render_clip(source, folder, i, start+seek, end+seek, audio_track, render_opts, srt, clip_title)
                 width, height = output_dimensions(source, opts)
                 clips.append({"id":f"clip-{i}", "title":clip_title, "transcript":transcript, "description":description,
-                              "width":width, "height":height, "editStyle":edit["style"], "musicMood":edit["music"] if opts["music"] else None,
+                              "width":width, "height":height, "editStyle":edit["style"], "musicMood":track.get("mood"),
+                              "musicTrack":track.get("label"), "musicCredit":track.get("credit"), **accents,
                               "copySource":"AI" if edit["generated"] else "Source excerpt", "editProvider":edit.get("provider"), "trend":edit.get("trend"),
                               "tags":tags, "score":min(100, round(rank*100)), "reason":reason,
-                              "start":round(start+offset,3), "end":round(end+offset,3), "duration":round(end-start,3),
+                              "start":round(start+offset,3), "end":round(end+offset,3), "duration":round(reel_length,3),
+                              "editSegments":[[round(start+offset+a,3),round(start+offset+b,3)] for a,b in segments],
+                              "appliedFraming":render_opts.get("appliedFraming"),
+                              "accentTimes":accents_at, "emphasisText":edit.get("emphasisText") if emphasis_time is not None else None,
                               "url":prefix+path.name,"fileSize":path.stat().st_size,"subtitleUrl":prefix+srt.name if srt.is_file() else None})
                 if i==1:
-                    ffmpeg(["-ss", f"{start+seek:.3f}", "-i", source, "-frames:v", 1, "-vf", "scale=640:-2", "-q:v", 4, thumb], folder, check=False)
+                    ffmpeg(["-ss", f"{min(.35,reel_length/2):.3f}", "-i", path, "-frames:v", 1, "-vf", "scale=640:-2", "-q:v", 4, thumb], folder, check=False)
                 update(folder, clips=clips)
         write_transcript(folder / "transcript.txt", sorted(transcript_words))
         thumbnail = prefix+thumb.name if thumb.is_file() else None
@@ -924,10 +1041,37 @@ def process(folder, opts, source=None, media=None):
     finally:
         # Preserve finished exports and captions. The imported processing copy
         # is temporary; the uploaded original remains with its owner.
-        for pattern in ("source.*", "music*.wav", "energy.pcm", "hook-*.txt", "clip-*.ass"):
+        for pattern in ("source.*", "music*.wav", "energy.pcm", "speech.pcm", "hook-*.txt", "clip-*.ass"):
             for file in folder.glob(pattern):
                 with contextlib.suppress(OSError):
                     file.unlink()
+
+
+def pick_desktop_video():
+    # The native chooser supplies the path. Browser requests cannot nominate a server file.
+    picker = """
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Title = 'Open a video in Viralo'
+$dialog.Filter = 'Videos|*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.3gp;*.ts;*.mpeg;*.mpg'
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+try {
+    if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::Write($dialog.FileName) }
+} finally { $dialog.Dispose(); $owner.Dispose() }
+"""
+    command = base64.b64encode(picker.encode("utf-16-le")).decode("ascii")
+    result = subprocess.run(["powershell.exe","-NoProfile","-STA","-EncodedCommand",command],
+                            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode:
+        raise ValueError("The Windows file picker could not open. Use Upload video.")
+    if not result.stdout:
+        return None
+    source = Path(result.stdout.decode("utf-8")).resolve(strict=True)
+    if source.suffix.lower() not in EXTENSIONS or not source.is_file():
+        raise ValueError("Select a supported video file.")
+    return source
 
 
 class StudioHandler(BaseHTTPRequestHandler):
@@ -941,6 +1085,12 @@ class StudioHandler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin", "")
         trusted = ROOT / ".vercel-origin"
         return origin if origin and trusted.is_file() and origin == trusted.read_text(encoding="utf-8").strip() else None
+
+    def desktop_audio_allowed(self):
+        origin = self.headers.get("Origin")
+        host = self.headers.get("Host", "")
+        return (not os.environ.get("VIRALO_SITE_ORIGIN") and self.client_address[0] in {"127.0.0.1", "::1"}
+                and (origin == "http://" + host or (self.command == "GET" and not origin)))
 
     def end_headers(self):
         if self.hosted_origin():
@@ -980,6 +1130,16 @@ class StudioHandler(BaseHTTPRequestHandler):
             if self.command == "POST" and origin and origin != "http://" + self.headers.get("Host", "") and not self.hosted_origin():
                 self.send_json({"error": "Open the local studio to import a video."}, 403)
                 return False
+            job = re.match(r"/(?:output|api/(?:projects|uploads))/([a-f0-9]{32})(?:[/?]|$)", self.path)
+            if job:
+                try:
+                    state = read_state(self.library / job[1])
+                except FileNotFoundError:
+                    self.send_json({"error":"Project unavailable."},404)
+                    return False
+                if project_retention.expired(state):
+                    self.send_json({"error":"This project's download window has ended."},410)
+                    return False
             return True
         except ValueError:
             self.send_json({"error": "Invalid request host."}, 400)
@@ -1067,18 +1227,60 @@ class StudioHandler(BaseHTTPRequestHandler):
                 post = "\n\n".join((clip["title"], clip["description"], " ".join(clip["tags"]))).strip() + "\n"
                 archive.writestr(f"{name}/post.txt", post, zipfile.ZIP_DEFLATED)
 
+    def export_edit(self, folder, clip_id, data):
+        state = read_state(folder)
+        if not any(clip["id"] == clip_id for clip in state["clips"]):
+            return self.send_json({"error":"Clip not available."},404)
+        source = folder / (clip_id + ".mp4")
+        duration, has_audio = inspect_media(source)
+        if not isinstance(data, dict) or any(type(data.get(key)) not in (float, int) for key in ("start", "end")):
+            raise ValueError("Enter a start and end time for the clip.")
+        start, end = float(data["start"]), float(data["end"])
+        aspect, music = data.get("aspectRatio"), data.get("music", False)
+        if (not all(map(math.isfinite, (start,end))) or not 0 <= start < end <= duration + .1
+                or aspect not in RATIOS or type(music) is not bool):
+            raise ValueError("Choose a valid time range and aspect ratio.")
+        if not EXPORT_SLOT.acquire(blocking=False):
+            return self.send_json({"error":"Another edit is exporting. Try again when it finishes."},409)
+        try:
+            original_aspect = state["options"]["aspectRatio"]
+            if aspect == original_aspect and not music and start == 0 and abs(duration-end) < .06:
+                return self.deliver(source)
+            # Isolate simultaneous edits from project artifacts and remove the temporary export after delivery.
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                scratch = Path(tmp)
+                opts = dict(state["options"], aspectRatio=aspect, captions=False, headlines=False,
+                            reactions=False, framing="fit", music=music, mood="lofi")
+                if music:
+                    compose_music(scratch / "music-lofi.wav","lofi")
+                path = render_clip(source,scratch,1,start,min(end,duration),has_audio,opts,scratch/"unused.srt","")
+                if project_retention.expired(state):
+                    return self.send_json({"error":"The project has expired."},410)
+                return self.deliver(path)
+        finally:
+            EXPORT_SLOT.release()
+
     def do_GET(self):
         if not self.guarded():
             return
         path = urllib.parse.urlsplit(self.path).path
         try:
+            if path == "/api/soundtracks":
+                if not self.desktop_audio_allowed():
+                    return self.send_json({"error": "Open the desktop studio to manage music."}, 403)
+                import soundtracks
+                result = {"tracks": soundtracks.tracks(self.library)}
+                if urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("chart") == ["1"]:
+                    result["chart"] = soundtracks.chart()
+                return self.send_json(result)
             if path == "/api/capabilities":
                 installed = importlib.util.find_spec("faster_whisper") is not None
                 ready = (MODEL / "model.bin").is_file()
                 return self.send_json({"configured": True, "provider": "Cloud" if os.environ.get("VIRALO_SITE_ORIGIN") else "Local", "transcription": installed and ready,
                                        "modelReady": ready, "upload": True, "music": True,
                                        "nativeDownload": getattr(self, "native_download", False), "sourceRecovery": True, "reelEditor": True,
-                                       "groqRelay": True, "projectExpiry": os.environ.get("VIRALO_RETENTION") == "1"})
+                                       "groqRelay": True, "archiveOnly": bool(os.environ.get("VIRALO_ARCHIVE_ONLY")),
+                                       "projectExpiry": not os.environ.get("VIRALO_SITE_ORIGIN") or os.environ.get("VIRALO_RETENTION") == "1"})
             if path == "/api/projects":
                 projects = []
                 for file in self.library.glob("*/project.json"):
@@ -1114,6 +1316,39 @@ class StudioHandler(BaseHTTPRequestHandler):
         folder = None
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if parsed.path == "/api/soundtracks":
+                if not self.desktop_audio_allowed():
+                    return self.send_json({"error": "Open the desktop studio to manage music."}, 403)
+                import soundtracks
+                if self.headers.get_content_type() != "application/octet-stream" or not 0 < length <= soundtracks.MAX_UPLOAD:
+                    raise ValueError("Choose an audio file up to 32 MB.")
+                params = urllib.parse.parse_qs(parsed.query)
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ValueError("The audio upload was interrupted. Try again.")
+                track = soundtracks.import_audio(self.library, FFMPEG, params.get("filename", [""])[0],
+                                                raw, params.get("chart", [None])[0])
+                return self.send_json(track, 201)
+            desktop_export = re.fullmatch(r"/api/projects/([a-f0-9]{32})/(clip-\d+)/export", parsed.path)
+            if parsed.path == "/api/desktop/open" or desktop_export:
+                if (os.environ.get("VIRALO_SITE_ORIGIN") or self.headers.get("Origin") != "http://" + self.headers.get("Host","")):
+                    return self.send_json({"error":"Open the studio on this PC."},403)
+                if self.headers.get_content_type() != "application/json" or not 0 < length <= 16384:
+                    raise ValueError("Invalid editing request.")
+                data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict):
+                    raise ValueError("Invalid editing settings.")
+                if desktop_export:
+                    return self.export_edit(self.library / desktop_export[1], desktop_export[2], data)
+                opts = settings(data)
+                if os.name != "nt":
+                    raise ValueError("Use Upload video on this device.")
+                source = pick_desktop_video()
+                if source is None:
+                    return self.send_json({"cancelled":True})
+                folder, state = new_job(source.name, source.stem, opts, self.library)
+                WORKERS.submit(process, folder, opts, source=source)
+                return self.send_json(state, 202)
             deletion = re.fullmatch(r"/api/projects/([a-f0-9]{32})/delete", parsed.path)
             if deletion:
                 root = self.library.resolve()
@@ -1160,7 +1395,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                       error="", progress=0)
                         if url:
                             state = update(dest, **fields, status="processing", stage="Queued")
-                            WORKERS.submit(import_link, dest)
+                            IMPORTS.submit(import_link, dest)
                         else:
                             state = update(dest, **fields, status="uploading", stage="Uploading video",
                                            uploadSize=size, modified=data.get("modified"), received=0)
@@ -1203,7 +1438,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if existing:
                     return self.send_json(dict(existing, reused=True), 200)
                 folder, state = new_job(url, "Video from " + urllib.parse.urlsplit(url).hostname, opts, self.library)
-                WORKERS.submit(import_link, folder)
+                IMPORTS.submit(import_link, folder)
             elif parsed.path == "/api/uploads":
                 if self.headers.get_content_type() != "application/octet-stream" and not self.headers.get_content_type().startswith("video/"):
                     raise ValueError("Select a video file to upload.")
@@ -1255,12 +1490,14 @@ def main():
         return
     DATA.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", args.port), StudioHandler) as server:
+        project_retention.sweep(DATA)
+        threading.Thread(target=project_retention.housekeeping, args=(DATA,), daemon=True).start()
         for file in (() if args.preserve_active_jobs else DATA.glob("*/project.json")):
             state = read_state(file.parent)
             if state["status"] == "uploading":
                 update(file.parent, status="paused", stage="Paused")
             elif args.recover_links and state["status"] == "processing" and state["stage"] in ("Importing video","Queued") and state["source"].startswith(("https://","http://")):
-                WORKERS.submit(import_link, file.parent)
+                IMPORTS.submit(import_link, file.parent)
             elif state.get("status") == "processing":
                 update(file.parent, status="failed", stage="Interrupted", error="The local studio was restarted. Submit the source again.")
         print(f"Viralo is running at http://127.0.0.1:{server.server_port}", flush=True)
