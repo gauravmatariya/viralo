@@ -7,6 +7,6 @@
     { "source": "/previous", "destination": "/previous.html" }
   ],
   "functions": {
-    "api/groq.mjs": { "maxDuration": 20 }
+    "api/**": { "maxDuration": 20 }
   }
 }
