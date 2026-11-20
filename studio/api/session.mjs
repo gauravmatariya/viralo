@@ -42,7 +42,7 @@ export default async function handler(req, res) {
       name, source: { type: "snapshot", snapshotId: baseSnapshot },
       ports: [8766], resources: { vcpus: 2 }, timeout: 45 * 60_000,
       persistent: true, resume: true,
-      snapshotExpiration: 60 * 60_000, keepLastSnapshots: { count: 1, deleteEvicted: true }
+      snapshotExpiration: 0, keepLastSnapshots: { count: 1, deleteEvicted: true }
     });
     let port = 8766;
     const primary = new URL("/w/" + secret, sandbox.domain(port)).href;
