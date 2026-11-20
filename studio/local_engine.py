@@ -271,6 +271,44 @@ def download_source(url, folder, opts):
     file_url = file_link(url, EXTENSIONS)
     if file_url:
         return download(file_url, folder, UPLOAD_LIMIT, report)
+    # --- YouTube Proxy: download via external Colab proxy if configured ---
+    _yt_proxy = os.environ.get("YOUTUBE_PROXY", "").strip().rstrip("/")
+    if _yt_proxy and url.startswith("https://www.youtube.com/watch?v="):
+        report(label="Downloading via proxy server")
+        import urllib.request, urllib.error
+        proxy_url = _yt_proxy + "/download"
+        payload = json.dumps({"url": url, "quality": opts.get("quality", "720")}).encode()
+        req = urllib.request.Request(proxy_url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                if resp.status == 200 and resp.getheader("Content-Type", "").startswith(("video/", "application/octet")):
+                    dest = folder / "source.mp4"
+                    total = int(resp.getheader("Content-Length") or 0)
+                    received = 0
+                    with dest.open("wb") as f:
+                        while block := resp.read(256 * 1024):
+                            received += len(block)
+                            f.write(block)
+                            report(label="Downloading via proxy", received=received, total=total or None)
+                    if received > 0:
+                        # Get title via /info endpoint
+                        _title = "Imported video"
+                        try:
+                            info_req = urllib.request.Request(_yt_proxy + "/info", data=json.dumps({"url": url}).encode(), headers={"Content-Type": "application/json"}, method="POST")
+                            with urllib.request.urlopen(info_req, timeout=10) as info_resp:
+                                _title = json.loads(info_resp.read()).get("title", _title)
+                        except Exception:
+                            pass
+                        return {"file": dest.name, "title": _title}
+                else:
+                    body = resp.read(1024).decode("utf-8", "replace")
+                    raise ValueError(f"Proxy error: {body}")
+        except urllib.error.HTTPError as e:
+            body = e.read(1024).decode("utf-8", "replace")
+            raise ValueError(f"Proxy download failed: {body}") from e
+        except urllib.error.URLError:
+            pass  # Proxy unreachable, fall through to direct download
+    # --- End YouTube Proxy ---
     params = {
         "noplaylist": True, "playlistend": 1, "restrictfilenames": True,
         "outtmpl": str(folder / "source.%(ext)s"),
