@@ -1,0 +1,26 @@
+# Node
+node_modules/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+
+# Viralo specific
+.viralo/
+models/
+tests/work/
+.sites-runtime/
+.runtime/
+
+# Large binaries (100MB+ files excluded)
+studio/.runtime/
+
+# Vercel
+.vercel/
+
+# OS
+.DS_Store
+Thumbs.db

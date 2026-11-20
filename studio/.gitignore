@@ -1,0 +1,9 @@
+.venv/
+.viralo/
+models/
+tests/work/
+__pycache__/
+*.pyc
+.sites-runtime/
+
+.vercel/

@@ -1,0 +1,9 @@
+{
+  "name": "viralo-personal-studio",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vercel/queue": "0.11.0",
+    "@vercel/sandbox": "3.9.1"
+  }
+}

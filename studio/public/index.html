@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0e0f15" />
+    <title>Viralo Studio — Personal clip workspace</title>
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="stylesheet" href="/studio.css" />
+  </head>
+  <body>
+    <div id="shade"></div>
+    <aside id="rail">
+      <a class="brand" href="#overview" aria-label="Viralo Studio home"
+        ><svg viewBox="0 0 42 40" aria-hidden="true">
+          <path fill="#a088ff" d="M1 7h12l7 17-7 12z" />
+          <path fill="#8655ff" d="M16 7h9l2 5-7 13z" />
+          <path fill="#c6b4ff" d="M31 3h11L24 36H13z" /></svg
+        ><b>Viralo<span>.</span></b></a
+      >
+      <div class="workspace">
+        <span class="ws-icon" data-icon="layers"></span>
+        <div>
+          <strong>Personal studio</strong><small>Private workspace</small>
+        </div>
+      </div>
+      <div class="navlabel">WORKSPACE</div>
+      <nav>
+        <a href="#overview" data-icon="grid">Overview</a
+        ><a href="#projects" data-icon="folder">My projects</a
+        ><a href="#clips" data-icon="film">Clip library</a>
+      </nav>
+      <div class="navlabel">STUDIO TOOLS</div>
+      <nav>
+        <a href="#presets" data-icon="sliders">Editing presets</a
+        ><a href="#settings" data-icon="settings">Settings</a>
+      </nav>
+      <div class="railfoot">
+        <button data-guide data-icon="help">Studio guide</button>
+        <div class="profile">
+          <span class="avatar">V</span>
+          <div><strong>My workspace</strong><small>This browser</small></div>
+        </div>
+      </div>
+    </aside>
+    <div class="main">
+      <header>
+        <div class="crumb">
+          <button
+            id="menubtn"
+            data-icon="menu"
+            aria-label="Open navigation"
+          ></button
+          ><i data-icon="panel"></i><span>Workspace</span><b>/</b
+          ><strong id="crumb">Overview</strong>
+        </div>
+        <button class="guide" data-guide data-icon="book">Quick guide</button>
+      </header>
+      <main>
+        <section id="home">
+          <div class="page-heading">
+            <div>
+              <h1>Studio overview</h1>
+              <p>
+                Your workspace for turning long videos into shareable clips.
+              </p>
+            </div>
+            <div class="device"><i></i> Personal studio</div>
+          </div>
+          <div class="hero">
+            <div class="gridpaper"></div>
+            <div id="art"></div>
+            <div class="hero-inner">
+              <div class="eyebrow">
+                <i data-icon="spark"></i> AI CLIP GENERATOR
+              </div>
+              <h2>Long video. <em>Viral clips.</em></h2>
+              <p id="import-help">
+                Find the best moments and turn them into ready-to-share shorts.
+              </p>
+              <form id="generate">
+                <i data-icon="link"></i
+                ><input
+                  id="url"
+                  type="url"
+                  placeholder="Paste a YouTube, Instagram, or video link…"
+                  aria-label="Video link"
+                  aria-describedby="import-help"
+                  required
+                /><button class="primary" data-icon="wand">
+                  Generate clips
+                </button>
+              </form>
+              <div class="support">
+                <button class="upload" data-upload data-icon="upload">
+                  Upload video</button
+                ><span class="divider"></span
+                ><span class="yt" data-icon="youtube">YouTube</span
+                ><span class="ig" data-icon="instagram">Instagram</span
+                ><span class="other" data-icon="link">Direct link</span>
+              </div>
+            </div>
+          </div>
+          <div id="job" aria-live="polite"></div>
+          <div class="section-title">
+            <div>
+              <span class="overline">YOUR LIBRARY</span>
+              <h2>Recent projects</h2>
+            </div>
+            <a class="viewall" href="#projects"
+              >View all projects <i data-icon="chevron"></i
+            ></a>
+          </div>
+          <div id="recent" class="cards"></div>
+          <div class="section-title toolshead">
+            <div>
+              <span class="overline">WORKFLOW</span>
+              <h2>Studio tools</h2>
+            </div>
+          </div>
+          <div class="toolgrid">
+            <button data-tool="captions">
+              <i class="tile lilac" data-icon="captions"></i
+              ><span
+                ><strong>Auto captions</strong
+                ><small>Subtitle your highlights</small></span
+              ><i data-icon="chevron"></i></button
+            ><button data-tool="reframe">
+              <i class="tile blue" data-icon="crop"></i
+              ><span
+                ><strong>Smart reframe</strong
+                ><small>Set your clip format</small></span
+              ><i data-icon="chevron"></i></button
+            ><button data-tool="music">
+              <i class="tile rose" data-icon="music"></i
+              ><span
+                ><strong>Background music</strong
+                ><small>Mix in a backing track</small></span
+              ><i data-icon="chevron"></i>
+            </button>
+          </div>
+        </section>
+        <section id="secondary" hidden></section>
+      </main>
+    </div>
+    <dialog id="modal" aria-labelledby="dialogtitle">
+      <div class="dialogtop">
+        <h2 id="dialogtitle"></h2>
+        <button class="x" id="close" aria-label="Close" data-icon="x"></button>
+      </div>
+      <div id="dialogbody"></div>
+    </dialog>
+    <dialog id="retention" aria-labelledby="retention-title" aria-describedby="retention-description">
+      <h2 id="retention-title">Download your clips within one hour</h2>
+      <p id="retention-description">For a new project, the hour starts when your import or upload begins, including processing time. Viralo then deletes the cloud project, its video and its clips. Download anything you want to keep before the deadline. Reopening an existing project keeps its original expiry settings.</p>
+      <form class="row toolbar" method="dialog">
+        <button class="quiet" value="cancel" autofocus>Cancel</button>
+        <button class="primary" value="start">Start project</button>
+      </form>
+    </dialog>
+    <input type="file" id="file" accept="video/*,.mkv,.mov,.mp4,.webm" hidden />
+    <div role="status" id="toast"></div>
+    <script type="module" src="/studio.js"></script>
+  </body>
+</html>
