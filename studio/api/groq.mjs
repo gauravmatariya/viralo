@@ -12,6 +12,10 @@ const editSchema = {
     style: { type: "string", enum: ["punch", "clean", "cinema"] }
   }
 };
+const rankSchema = {
+  type: "object", additionalProperties: false, required: ["ids"],
+  properties: { ids: { type: "array", items: { type: "integer" } } }
+};
 
 async function readBody(req, limit) {
   const oversized = () => Object.assign(new Error("Payload too large."), { status: 413 });
@@ -46,18 +50,44 @@ function transcriptionForm(wav, language) {
   return form;
 }
 
-function editRequest(bytes) {
+function validShortlist(content) {
+  let data;
+  try { data = JSON.parse(content); } catch { return false; }
+  return data && Object.keys(data).length === 3 && typeof data.topic === "string" && [...data.topic].length <= 500 &&
+    Number.isInteger(data.clips) && data.clips >= 1 && data.clips <= 30 &&
+    Array.isArray(data.excerpts) && data.excerpts.length >= 1 && data.excerpts.length <= 30 &&
+    data.excerpts.every((row, i) => row?.id === i && Object.keys(row).length === 3 && typeof row.speech === "string" &&
+      [...row.speech].length <= 420 && Number.isFinite(row.activity) && row.activity >= 0 && row.activity <= 1);
+}
+
+function completionRequest(bytes, task) {
   let request;
   try { request = JSON.parse(bytes.toString("utf8")); } catch { return null; }
   const messages = request?.messages;
-  if (request?.task !== "edit" || !Array.isArray(messages) || messages.length !== 2 ||
+  const ranking = task === "rank";
+  if (request?.task !== task || !Array.isArray(messages) || messages.length !== 2 ||
       !messages.every((msg, i) => msg?.role === (i === 0 ? "system" : "user") &&
-        typeof msg.content === "string" && msg.content.length > 0 && msg.content.length <= 6000)) return null;
+        typeof msg.content === "string" && msg.content.length > 0 &&
+        msg.content.length <= (ranking ? (i === 0 ? 640 : 92000) : 6000))) return null;
+  if (ranking && !validShortlist(messages[1].content)) return null;
+  let schema = ranking ? rankSchema : editSchema;
+  if (!ranking) {
+    let context;
+    try { context = JSON.parse(messages[1].content); } catch { return null; }
+    if (Array.isArray(context?.beats) && context.beats.length > 0) {
+      if (context.beats.length > 16 || !context.beats.every((beat, i) =>
+        beat?.id === i && typeof beat.quote === "string" && [...beat.quote].length <= 100)) return null;
+      schema = { ...editSchema, required: [...editSchema.required, "emphasis_id"],
+        properties: { ...editSchema.properties, emphasis_id: { type: "integer" } } };
+    }
+  }
   return JSON.stringify({
     model: "openai/gpt-oss-20b",
     messages: messages.map(({ role, content }) => ({ role, content })),
     reasoning_effort: "low", max_completion_tokens: 850,
-    response_format: { type: "json_schema", json_schema: { name: "reel_edit", strict: true, schema: editSchema } }
+    response_format: { type: "json_schema", json_schema: {
+      name: ranking ? "highlight_ranking" : "reel_edit", strict: true, schema
+    } }
   });
 }
 
@@ -81,7 +111,8 @@ export default async function handler(req, res) {
     } else if (type === "application/json") {
       path = "/chat/completions";
       headers["Content-Type"] = "application/json";
-      body = editRequest(await readBody(req, 24000));
+      const ranking = req.headers["x-viralo-task"] === "rank";
+      body = completionRequest(await readBody(req, ranking ? 96000 : 24000), ranking ? "rank" : "edit");
     } else {
       return res.status(415).json({ error: "Unsupported task or content type." });
     }

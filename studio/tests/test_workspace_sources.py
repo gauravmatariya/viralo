@@ -1,10 +1,8 @@
 import http.client
 import json
-import os
 from pathlib import Path
 import tempfile
 import threading
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -51,9 +49,8 @@ class SavedSourceTests(unittest.TestCase):
     def test_omits_wrong_id_expired_projects_and_other_workspaces(self):
         self.assertEqual(studio.completed_youtube_projects(self.library,"https://www.youtube.com/watch?v=aaaaaaaaaaa"), [])
         self.assertEqual(studio.completed_youtube_projects(self.current,self.video), [])
-        with patch.dict(os.environ, {"VIRALO_SITE_ORIGIN":"https://studio.example"}), \
-             patch.dict("sys.modules", {"project_retention": SimpleNamespace(expired=lambda state: True)}):
-            self.assertEqual(studio.completed_youtube_projects(self.library,self.video), [])
+        studio.update(self.prior, expiresAt="2000-01-01T00:00:00+00:00")
+        self.assertEqual(studio.completed_youtube_projects(self.library,self.video), [])
 
     def test_generic_error_does_not_trigger_recovery(self):
         self.challenge("The recording is private")

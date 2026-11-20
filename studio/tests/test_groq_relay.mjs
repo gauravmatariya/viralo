@@ -125,6 +125,23 @@ test("a worker's raw WAV becomes multipart with Hindi word timestamps", async t 
   assert.deepEqual(Buffer.from(await form.get("file").arrayBuffer()), raw);
 });
 
+test("a timed reel edit asks for a grounded beat alongside post copy in a single call", async t => {
+  let sent;
+  const upstream = t.mock.method(globalThis, "fetch", async (_, init) => {
+    sent = JSON.parse(init.body);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ ...plan, emphasis_id: 1 }) } }] });
+  });
+  const context = { source: "Final", speech: "Wait. We won!", beats: [{id:0,quote:"Wait."},{id:1,quote:"We won!"}] };
+  const request = () => JSON.stringify({ task:"edit", messages:[messages[0],{role:"user",content:JSON.stringify(context)}] });
+  const response = await post(request());
+  assert.equal(response.status, 200);
+  assert.ok(sent.response_format.json_schema.schema.required.includes("emphasis_id"));
+  assert.deepEqual(JSON.parse(sent.messages[1].content).beats, context.beats);
+  context.beats[1].id = 37;
+  assert.equal((await post(request())).status, 400);
+  assert.equal(upstream.mock.callCount(), 1);
+});
+
 test("upstream quota errors hide private provider details", async t => {
   const privateError = "internal-upstream-detail";
   t.mock.method(globalThis, "fetch", async () => Response.json({

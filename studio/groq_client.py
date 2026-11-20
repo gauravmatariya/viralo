@@ -26,6 +26,57 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _transport = urllib.request.build_opener(_NoRedirect())
 
 
+class DesktopGroq:
+    def __init__(self, key, task):
+        self.key, self.task = key, task
+
+    def defer(self):
+        _cooldowns[self.task] = (self.key, time.monotonic() + 300)
+
+    def post(self, body, headers):
+        import requests
+        api = "https://api.groq.com/openai/v1/"
+        try:
+            if self.task == "transcribe":
+                fields = [("model", "whisper-large-v3-turbo"), ("response_format", "verbose_json"),
+                          ("timestamp_granularities[]", "word"), ("timestamp_granularities[]", "segment")]
+                if "X-Viralo-Language" in headers:
+                    fields.append(("language", headers["X-Viralo-Language"]))
+                url = api + "audio/transcriptions"
+                options = {"data": fields, "files": {"file": ("speech.wav", body, "audio/wav")}}
+            else:
+                url = api + "chat/completions"
+                response_format = {"type": "json_object"}
+                if self.task == "rank":
+                    response_format = {"type": "json_schema", "json_schema": {
+                        "name": "highlight_ranking", "strict": True, "schema": {
+                            "type": "object", "additionalProperties": False, "required": ["ids"],
+                            "properties": {"ids": {"type": "array", "items": {"type": "integer"}}}}}}
+                options = {"json": {"model": "openai/gpt-oss-20b", "messages": json.loads(body)["messages"],
+                                    "reasoning_effort": "low", "max_completion_tokens": 850,
+                                    "response_format": response_format}}
+            with requests.post(url, headers={"Authorization": "Bearer " + self.key}, timeout=(4, 10),
+                               allow_redirects=False, **options) as response:
+                if response.status_code == 200:
+                    return response.json()
+        except (requests.RequestException, ValueError):
+            pass
+        self.defer()
+        return None
+
+
+def desktop_key():
+    key = os.environ.get("GROQ_API_KEY")
+    if not key and os.name == "nt":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as registry:
+                key = winreg.QueryValueEx(registry, "GROQ_API_KEY")[0]
+        except OSError:
+            pass
+    return key
+
+
 class Relay:
     def __init__(self, endpoint, token, task):
         self.endpoint = endpoint
@@ -56,7 +107,9 @@ class Relay:
 def session_for(task):
     origin = os.environ.get("VIRALO_SITE_ORIGIN")
     if not origin:
-        return None
+        key = desktop_key()
+        previous, until = _cooldowns.get(task, (None, 0))
+        return DesktopGroq(key, task) if key and not (key == previous and time.monotonic() < until) else None
     try:
         config = json.loads(SESSION_FILE.read_text(encoding="utf-8"))
         endpoint, token = config["endpoint"], config["token"]
@@ -77,6 +130,11 @@ def session_for(task):
 def edit_completion(relay, messages):
     body = json.dumps({"task":"edit", "messages":messages}, ensure_ascii=False).encode("utf-8")
     return relay.post(body, {"Content-Type":"application/json"})
+
+
+def rank_completion(relay, messages):
+    body = json.dumps({"task":"rank", "messages":messages}, ensure_ascii=False).encode("utf-8")
+    return relay.post(body, {"Content-Type":"application/json", "X-Viralo-Task":"rank"})
 
 
 def transcribe_pcm(relay, pcm, language):

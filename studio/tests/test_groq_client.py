@@ -57,6 +57,24 @@ class GroqWorkerTests(unittest.TestCase):
             send.assert_called_once()
         self.assertIsNotNone(groq_client.session_for("transcribe"))
 
+    def test_edits_one_real_delivery_beat_in_same_request(self):
+        words = [(.2,.7,"First."), (2.6,3.0,"Quiet."), (4.1,4.8,"Finish!")]
+        response = completion("Photo finish")
+        message = response["choices"][0]["message"]
+        data = json.loads(message["content"])
+        with patch.object(reel_editor, "india_trends", return_value=[]), \
+             patch.object(groq_client, "edit_completion", return_value=response) as send:
+            for beat, expected in [(1, (2.6,"Quiet.","Groq")), (99, (4.1,"Finish!","Local timing"))]:
+                message["content"] = json.dumps(dict(data, emphasis_id=beat))
+                edit = reel_editor.direct_edit("Race", "First. Quiet. Finish!", {}, .8, timed_words=words)
+                self.assertEqual((edit["emphasisTime"],edit["emphasisText"],edit["emphasisSource"]), expected)
+            self.assertEqual(send.call_count, 2)
+            context = json.loads(send.call_args.args[1][1]["content"])
+            self.assertEqual(context["beats"][1], {"id":1, "quote":"Quiet."})
+        path = self.folder / "edit.ass"
+        reel_editor.styled_captions(path, words, 0, 5, "clean", "9:16", emphasis_time=2.6)
+        self.assertIn("&}Quiet.{", path.read_text("utf-8"))
+
     def test_rejects_untrusted_endpoint_and_missing_config(self):
         self.config.write_text(json.dumps(dict(self.settings, endpoint="https://elsewhere.example/groq")))
         self.assertIsNone(groq_client.session_for("edit"))
