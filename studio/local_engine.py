@@ -280,6 +280,14 @@ def download_source(url, folder, opts):
         "socket_timeout": 30, "retries": 2, "fragment_retries": 2, "cachedir": False,
         "match_filter": yt_dlp.utils.match_filter_func("!is_live"),
     }
+    # Inject YouTube cookies from environment to bypass bot detection on cloud.
+    _yt_cookies = os.environ.get("YOUTUBE_COOKIES", "").strip()
+    if _yt_cookies:
+        _cookie_file = folder / "yt_cookies.txt"
+        if not _yt_cookies.startswith("# Netscape"):
+            _yt_cookies = "# Netscape HTTP Cookie File\n" + _yt_cookies
+        _cookie_file.write_text(_yt_cookies, encoding="utf-8")
+        params["cookiefile"] = str(_cookie_file)
     if shutil.which("node"):
         params["js_runtimes"] = {"node": {"path": shutil.which("node")}}
     try:
