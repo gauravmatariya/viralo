@@ -115,7 +115,8 @@ export default async function handler(req, res) {
         cwd: root, detached: true, env: {
           PYTHONPATH: pythonPath,
           PATH: root + "/packages/nodejs_wheel/bin:/vercel/runtimes/python/bin:/usr/local/bin:/usr/bin:/bin",
-          VIRALO_WORKSPACE_SECRET: secret, VIRALO_SITE_ORIGIN: origin, VIRALO_PORT: String(port), VIRALO_RETENTION: "1"
+          VIRALO_WORKSPACE_SECRET: secret, VIRALO_SITE_ORIGIN: origin, VIRALO_PORT: String(port), VIRALO_RETENTION: "1",
+          ...(process.env.YOUTUBE_COOKIES ? { YOUTUBE_COOKIES: process.env.YOUTUBE_COOKIES } : {})
         }
       });
       let online = false;
