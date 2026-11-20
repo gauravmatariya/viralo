@@ -1,6 +1,5 @@
-"""One-hour retention for cloud imports, including workspaces that are asleep."""
+"""Project retention — cleans up expired local projects."""
 import datetime
-import http.client
 import json
 import os
 from pathlib import Path
@@ -8,8 +7,6 @@ import re
 import shutil
 import sys
 import time
-import urllib.error
-import urllib.request
 
 
 ROOT = Path(__file__).resolve().parent
@@ -18,31 +15,15 @@ JOB_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def expired(state, now=None):
-    deadline = state.get("expiresAt")
-    if deadline is None:
+    dl = state.get("expiresAt")
+    if dl is None:
         return False
-    return (now or datetime.datetime.now(UTC)) >= datetime.datetime.fromisoformat(deadline)
+    return (now or datetime.datetime.now(UTC)) >= datetime.datetime.fromisoformat(dl)
 
 
-def register(state):
+def deadline(state):
     created = datetime.datetime.fromisoformat(state["createdAt"])
-    state["expiresAt"] = (created + datetime.timedelta(hours=1)).isoformat()
-    try:
-        config = json.loads((ROOT / ".retention-session.json").read_text("utf-8"))
-        if config["endpoint"] != os.environ["VIRALO_SITE_ORIGIN"] + "/api/schedule-expiry":
-            raise ValueError("Invalid project scheduler")
-        body = json.dumps({"project": state["id"], "expiresAt": state["expiresAt"]}).encode()
-        request = urllib.request.Request(config["endpoint"], body, headers={
-            "Content-Type": "application/json", "Authorization": "Bearer " + config["token"]})
-        # A redirect must never forward the workspace's private credential.
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *_args):
-                return None
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=8) as response:
-            if response.status not in (200, 202):
-                raise ValueError("Expiry scheduler unavailable")
-    except (KeyError, ValueError, OSError, http.client.HTTPException) as ex:
-        raise ValueError("Cloud cleanup could not be scheduled. Please retry the import shortly.") from ex
+    return (created + datetime.timedelta(hours=1)).isoformat()
 
 
 def purge(library, ident, now=None):

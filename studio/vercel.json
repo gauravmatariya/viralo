@@ -1,17 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "buildCommand": "",
-  "outputDirectory": "public",
+  "buildCommand": "node build-windows-site.mjs",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/previous", "destination": "/previous.html" }
+  ],
   "functions": {
-    "api/session.mjs": {
-      "includeFiles": "{local_engine.py,cloud_worker.py,cloud_import.py,reel_editor.py,groq_client.py,prepare_editor.py,project_retention.py,publisher_nasa.py,fonts/**,engine-assets/**}",
-      "maxDuration": 120
-    },
-    "api/groq.mjs": { "maxDuration": 20 },
-    "api/expire-project.mjs": {
-      "maxDuration": 120,
-      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "viralo-project-expiry", "retryAfterSeconds": 15 }]
-    }
+    "api/groq.mjs": { "maxDuration": 20 }
   }
 }

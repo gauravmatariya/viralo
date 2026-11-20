@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#111019"><title>Viralo Studio for Windows</title>
+  <link rel="icon" href="/favicon.svg">
+  <style>
+    * { box-sizing:border-box } body { margin:0; background:#100f17; color:#f6f3ff; font:1rem/1.6 "Segoe UI",sans-serif }
+    main { width:min(43rem,100%); margin:clamp(2rem,9vh,7rem) auto; padding:1.5rem }
+    header { display:flex; align-items:center; gap:.55rem; font-size:1.5rem; font-weight:700 } header img { width:2rem }
+    h1 { font-size:clamp(2.5rem,8vw,4.6rem); line-height:1.06; letter-spacing:-.055em; margin:3rem 0 1rem }
+    p, li { color:#c5c0cf } a { color:#c6afff } a:focus-visible { outline:3px solid white; outline-offset:4px }
+    .button { display:inline-block; margin:.6rem .8rem .6rem 0; padding:.7rem 1.1rem; border-radius:.6rem; color:#160d27; background:#bd9eff; font-weight:650; text-decoration:none }
+    ol { padding-left:1.4rem } li { padding:.25rem } strong { color:#f7f3ff } footer { margin-top:2rem; padding-top:1rem; border-top:1px solid #37333f; font-size:.92rem }
+  </style>
+  <style>
+    .preview { margin:2rem 0 0; border-top:1px solid #37333f; padding-top:1rem }
+    .preview video { display:block; max-height:32rem; width:auto; max-width:100%; margin:0 auto; border-radius:.7rem; background:#08080d }
+    .preview figcaption { margin-top:.8rem; color:#c5c0cf }
+  </style>
+</head>
+<body><main>
+  <header><img src="/favicon.svg" alt="">Viralo Studio</header>
+  <h1>Your clip studio for Windows.</h1>
+  <p>Turn a video into subtitled reels on your 64-bit Windows PC. The first setup downloads the engine and speech model.</p>
+  <a class="button" href="/downloads/viralo-windows.zip" download>Download Windows ZIP</a>
+  <a href="http://127.0.0.1:8766/">Open running studio</a>
+  <ol><li>Choose <strong>Extract All</strong> on the ZIP.</li>
+  <li>Open <strong>Start Viralo.cmd</strong> in the extracted folder. Keep the engine window open while editing.</li>
+  <li>Paste a video link, or choose <strong>Open file on this PC</strong> for a long recording. Download the finished clips within one hour of starting the project.</li></ol>
+  <figure class="preview">
+    <video controls playsinline preload="none" poster="/demos/sector-run.jpg" aria-label="Edited Sector Run gameplay reel" src="/demos/sector-run-reel.mp4"></video>
+    <figcaption><strong>Sector Run editing demo</strong><br>Compare the pause cuts, facecam layout and timed captions with the <a href="/demos/sector-run-source.mp4">original 24-second simulation</a>. The sample camera uses a <a href="https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut">public-domain NASA portrait</a>.</figcaption>
+  </figure>
+</main></body></html>
