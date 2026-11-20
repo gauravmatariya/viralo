@@ -5,8 +5,5 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/previous", "destination": "/previous.html" }
-  ],
-  "functions": {
-    "api/**": { "maxDuration": 20 }
-  }
+  ]
 }
